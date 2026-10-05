@@ -30,7 +30,7 @@ API closely and adds a few conveniences for Obj‑C style usage.
 ```swift
 // Package.swift (consumer)
 dependencies: [
-  .package(url: "https://github.com/techouse/qs-swift", from: "1.1.1")
+  .package(url: "https://github.com/techouse/qs-swift", from: "1.5.0")
 ],
 targets: [
   .target(

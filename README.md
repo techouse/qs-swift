@@ -52,7 +52,7 @@ Ported from [qs](https://www.npmjs.com/package/qs) for JavaScript.
 ```swift
 // in your Package.swift
 dependencies: [
-    .package(url: "https://github.com/techouse/qs-swift", from: "1.1.1")
+    .package(url: "https://github.com/techouse/qs-swift", from: "1.5.0")
 ],
 targets: [
     .target(
