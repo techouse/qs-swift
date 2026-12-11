@@ -353,7 +353,8 @@ jobs:
     permissions:
       contents: read
     name: ${{ format('Swift tests (Ubuntu, Swift {0}{1})', matrix.swift, matrix.experimental && ' — experimental' || '') }}
-    runs-on: ubuntu-latest
+    # swift.org publishes Ubuntu 26.04 toolchains (today's ubuntu-latest) only from Swift 6.4.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     continue-on-error: ${{ matrix.experimental }}
     needs: [ swift-lint, clang-format ]
@@ -363,14 +364,19 @@ jobs:
       matrix:
         include:
           - swift: '6.0'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.1'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.2'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.3'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.4'
+            runner: ubuntu-latest
             experimental: false
     env:
       SWIFT_VERSION: ${{ matrix.swift }}
