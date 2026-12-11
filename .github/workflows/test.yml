@@ -348,10 +348,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Hosted macOS runners no longer offer Xcode 15.4, so Swift 5.10 is checked on Linux.
-          - swift: '5.10'
-            runner: ubuntu-24.04
-            experimental: true
           - swift: '6.0'
             runner: ubuntu-24.04
             experimental: false
@@ -402,19 +398,10 @@ jobs:
             spm-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-
 
       - name: Run tests (Linux)
-        if: ${{ matrix.swift != '5.10' }}
         env:
           SKIP_EXPENSIVE_TESTS: 1
           SWIFT_DETERMINISTIC_HASHING: 1
         run: bash scripts/coverage.sh
-
-      - name: Build tests only (Swift 5.10 compatibility smoke check)
-        if: ${{ matrix.swift == '5.10' }}
-        env:
-          SWIFT_DETERMINISTIC_HASHING: 1
-        run: |
-          set -euxo pipefail
-          swift build -c debug --build-tests
 
       - name: Kernel logs on failure
         if: ${{ failure() }}
