@@ -1,7 +1,7 @@
 import Foundation
 
 /// Formats binary floating-point numbers like JavaScript `Number.prototype.toString()` (ECMAScript
-/// `Number::toString`): the shortest digits that round-trip, plain notation for `1e-7 <= |x| < 1e21`,
+/// `Number::toString`): the shortest digits that round-trip, plain notation for `1e-6 <= |x| < 1e21`,
 /// otherwise an exponent with a lower-case `e` and an explicit sign (`1e+21`, `1e-7`), no trailing
 /// `.0`, `0` for negative zero, and `NaN`, `Infinity`, `-Infinity`.
 internal enum JsNumber {

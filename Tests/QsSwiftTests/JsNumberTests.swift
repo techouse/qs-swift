@@ -32,6 +32,8 @@ struct JsNumberTests {
       (1.2345e-7, "1.2345e-7"),
       (-1.5e-7, "-1.5e-7"),
       (5e-324, "5e-324"),
+      // 2^-44: a power of two whose shortest form is not the nearest 16-digit decimal.
+      (0x1p-44, "5.684341886080802e-14"),
       (2.0, "2"),
       (100.0, "100"),
       (0.1, "0.1"),
@@ -64,6 +66,10 @@ struct JsNumberTests {
       (Float(3.4028235e38), "3.4028235e+38"),
       (Float(1e-7), "1e-7"),
       (Float(1.5e-6), "0.0000015"),
+      // A tie between two shortest candidates goes to the even one.
+      (Float(bitPattern: 0x3f80_8000), "1.0039062"),
+      // 2^87: a power of two whose shortest form is not the nearest 8-digit decimal.
+      (Float(bitPattern: 0x6b00_0000), "1.5474251e+26"),
       (Float(-0.0), "0"),
       (-Float.infinity, "-Infinity"),
     ] as [(Float, String)]
@@ -148,6 +154,29 @@ struct JsNumberTests {
     #expect(
       try Qs.encode(["a": nested], options: EncodeOptions(encode: false))
         == "a[100000000000000000000]=x"
+    )
+  }
+
+  @Test("formats top-level float keys like JavaScript property keys")
+  func formatsTopLevelFloatKeys() throws {
+    let options = EncodeOptions(encode: false)
+    let keyed: [AnyHashable: Any] = [AnyHashable(1e20): "x"]
+    #expect(try Qs.encode(keyed, options: options) == "100000000000000000000=x")
+
+    let ordered: OrderedDictionary<AnyHashable, Any> = [AnyHashable(2.0): "x"]
+    #expect(try Qs.encode(ordered, options: options) == "2=x")
+
+    #if canImport(ObjectiveC)
+      let bridged = NSDictionary(dictionary: [NSNumber(value: 1e-7): "x"])
+      #expect(try Qs.encode(bridged, options: options) == "1e-7=x")
+    #endif
+
+    // A root FunctionFilter may return a map with non-String keys.
+    let filter = FunctionFilter { prefix, value in
+      prefix.isEmpty ? ([AnyHashable(1e21): "x"] as [AnyHashable: Any]) : value
+    }
+    #expect(
+      try Qs.encode(["a": "b"], options: EncodeOptions(encode: false, filter: filter)) == "1e+21=x"
     )
   }
 

@@ -421,7 +421,7 @@ try Qs.encode(["a": "b", "c": "d"], options: .init(delimiter: ";"))        // "a
 ### Numbers
 
 `Double`, `Float` and `CGFloat` values, and `NSNumber`s created from a `double` or `float`, are written like JavaScript
-`String(x)`: the shortest digits that round-trip, plain notation from `1e-7` up to `1e21`, otherwise a lower-case
+`String(x)`: the shortest digits that round-trip, plain notation from `1e-6` up to `1e21`, otherwise a lower-case
 exponent with a sign, and no trailing `.0`. `-0.0` becomes `0`, and `nan` and `inf` become `NaN` and `Infinity`. A
 `Float` keeps its own shortest digits (`Float(0.1)` is `0.1`). Integers, `Bool` and `Decimal` are unchanged.
 

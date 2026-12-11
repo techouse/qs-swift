@@ -72,7 +72,7 @@ extension Qs {
       // Preserve insertion order, normalize heterogeneous keys
       var od = OrderedDictionary<String, Any>()
       od.reserveCapacity(odAH.count)
-      for (key, value) in odAH { od[String(describing: key)] = value }
+      for (key, value) in odAH { od[JsNumber.describe(key)] = value }
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -80,7 +80,7 @@ extension Qs {
       // Plain dictionary with non-String keys → stringified keys; order = hash map traversal
       var od = OrderedDictionary<String, Any>()
       od.reserveCapacity(dictAH.count)
-      for (key, value) in dictAH { od[String(describing: key)] = value }
+      for (key, value) in dictAH { od[JsNumber.describe(key)] = value }
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -88,7 +88,7 @@ extension Qs {
       // Bridge NSDictionary; enumeration order is not guaranteed/deterministic
       var od = OrderedDictionary<String, Any>()
       od.reserveCapacity(nd.count)
-      nd.forEach { key, value in od[String(describing: key)] = value }
+      nd.forEach { key, value in od[JsNumber.describe(key)] = value }
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -121,7 +121,7 @@ extension Qs {
       } else if let mapAnyHashable = filtered as? [AnyHashable: Any] {
         var out: [String: Any] = [:]
         out.reserveCapacity(mapAnyHashable.count)
-        for (key, value) in mapAnyHashable { out[String(describing: key)] = value }
+        for (key, value) in mapAnyHashable { out[JsNumber.describe(key)] = value }
         obj = out
         objKeys = Array(
           OrderedDictionary(uniqueKeysWithValues: out.map { ($0.key, $0.value) }).keys
@@ -131,7 +131,7 @@ extension Qs {
         objKeys = Array(ordered.keys)
       } else if let nd = filtered as? NSDictionary {
         var out: [String: Any] = [:]
-        nd.forEach { key, value in out[String(describing: key)] = value }
+        nd.forEach { key, value in out[JsNumber.describe(key)] = value }
         obj = out
         objKeys = Array(out.keys)
       } else if let array = filtered as? [Any] {
