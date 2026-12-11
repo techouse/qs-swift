@@ -24,6 +24,23 @@ extension QsSwift.Decoder {
     valuesParsed: Bool
   ) throws -> Any? {
     guard let givenKey, !givenKey.isEmpty else { return nil }
+    return try parseKeysNode(
+      givenKey: givenKey,
+      value: DecodeInput.value(from: value),
+      options: options,
+      valuesParsed: valuesParsed
+    )
+    .map(DecodeFinalizer.uncompacted)
+  }
+
+  /// `parseKeys` on the decoder's own containers (see `parseObjectNode`).
+  internal static func parseKeysNode(
+    givenKey: String,
+    value: Any,
+    options: DecodeOptions,
+    valuesParsed: Bool
+  ) throws -> Any? {
+    if givenKey.isEmpty { return nil }
 
     let segments = try splitKeyIntoSegments(
       originalKey: givenKey,
@@ -32,7 +49,7 @@ extension QsSwift.Decoder {
       strictDepth: options.strictDepth
     )
 
-    return try parseObject(
+    return try parseObjectNode(
       chain: segments,
       value: value,
       options: options,

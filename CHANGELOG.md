@@ -1,3 +1,7 @@
+## Unreleased
+
+- [CHORE] decode: build results from internal reference-typed list/map containers and merge them with an iterative port of Node `qs`'s `utils.merge`/`utils.combine`; caller-supplied object input is copied first, so it is never mutated, and a Foundation container that contains itself is cut at the back-reference (`NSNull`). A scalar appended to an overflowed list now continues after the list's highest index, as in `qs@6.16.0` (`a[2]=v1&a=v5&a=v7&[a]x=v9` with `listLimit: 1, parseLists: false`).
+
 ## 1.5.1
 
 - [FIX] write `Double`, `Float`, `CGFloat` and floating-point `NSNumber` values like JavaScript `String(x)`, as Node `qs` does: `1e20` as `100000000000000000000`, `1e-6` as `0.000001`, `1e-7` as `1e-7` (not `1e-07`), `1e21` as `1e+21`, `2.0` as `2`, `-0.0` as `0`, and `nan`/`inf` as `NaN`/`Infinity`; this applies to values, comma lists and keys, including values passed through the Objective-C bridge.

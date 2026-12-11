@@ -46,6 +46,20 @@ extension QsSwift.Decoder {
     return value
   }
 
+  /// `parseListValue` for decoder values: a comma-split value becomes a `DecodeList`.
+  @inline(__always)
+  internal static func listValue(
+    _ value: Any,
+    options: DecodeOptions,
+    currentListLength: Int
+  ) throws -> Any {
+    let parsed = try parseListValue(value, options: options, currentListLength: currentListLength)
+    if let parts = parsed as? [String] {
+      return DecodeList(parts.lazy.map { $0 as Any })
+    }
+    return parsed ?? value
+  }
+
   /// Splits a comma-separated scalar preserving empty segments.
   private static func splitCommaValue(_ value: String) -> [String] {
     var parts: [String] = []

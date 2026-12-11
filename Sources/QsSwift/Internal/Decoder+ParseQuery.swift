@@ -33,6 +33,16 @@ extension QsSwift.Decoder {
     _ str: String,
     options: DecodeOptions = .init()
   ) throws -> OrderedDictionary<String, Any> {
+    let nodes = try parseQueryStringNodes(str, options: options)
+    return nodes.mapValues(DecodeFinalizer.uncompacted)
+  }
+
+  /// `parseQueryStringValues` on the decoder's own containers: lists are `DecodeList`s and
+  /// lists past `listLimit` are overflow `DecodeMap`s.
+  internal static func parseQueryStringNodes(
+    _ str: String,
+    options: DecodeOptions = .init()
+  ) throws -> OrderedDictionary<String, Any> {
     var obj: OrderedDictionary<String, Any> = [:]
 
     // Strip "?" if requested (do not globally normalize %5B/%5D; normalize only within the key slice).
@@ -103,7 +113,7 @@ extension QsSwift.Decoder {
         : hasBracketedEmptySuffix(part, splitOffset: pos)
 
       let key: String
-      var value: Any?
+      var value: Any
 
       if pos == -1 {
         guard let decodedKey = decodeQueryKey(part, options: options, charset: charset) else {
@@ -121,7 +131,7 @@ extension QsSwift.Decoder {
         key = decodedKey
 
         // Determine current list length for limit checks (only if key already has a list)
-        let currentLen = effectiveListLength(obj[key])
+        let currentLen = (obj[key] as? DecodeList)?.length ?? 0
 
         let parsed = try parseListValue(
           rhs,
@@ -129,111 +139,80 @@ extension QsSwift.Decoder {
           currentListLength: currentLen
         )
 
-        // IMPORTANT: distinguish custom decoder vs default decoder
-        if let arr = parsed as? [String] {
-          if let custom = options._decoder {
-            let mapped = arr.map { custom($0, charset, .value) }
-            value = mapped.map { $0 ?? NSNull() } as [Any]
-          } else {
-            // default decoder: fall back to original literal when decoding fails
-            value = arr.map { Utils.decode($0, charset: charset) ?? $0 } as [Any]
-          }
-        } else if let scalar = parsed as? String {
-          if let custom = options._decoder {
-            value = custom(scalar, charset, .value)  // may be nil; keep it nil
-          } else {
-            value = Utils.decode(scalar, charset: charset) ?? scalar
-          }
-        } else if let overflow = parsed as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-          value = decodeOverflowElements(overflow, options: options, charset: charset)
+        if let parts = parsed as? [String] {
+          value = DecodeList(parts.lazy.map { decodeValueToken($0, options: options, charset: charset) })
         } else {
-          value = parsed
+          value = decodeValueToken(rhs, options: options, charset: charset)
         }
-
       }
 
       // Interpret numeric entities if asked (ISO‑8859‑1 only).
       //
       // Behavioral note / Kotlin & reference‑port parity:
-      // When `comma == true` has produced an *array* at this point, we intentionally
-      // collapse that array into a single **comma‑joined String** and interpret HTML
+      // When `comma == true` has produced a *list* at this point, we intentionally
+      // collapse that list into a single **comma‑joined String** and interpret HTML
       // numeric entities on that scalar. If the key was written as `a[]=...`, the
       // scalar result is then wrapped by the `[]` handling to yield a **single‑element
       // list** (e.g., ["1,☺"]). This matches the semantics in the Kotlin port and
       // keeps the decode pipeline deterministic even when values contained commas.
-      //
-      // If you need to preserve array shape while also interpreting numeric entities,
-      // do not enable `interpretNumericEntities`, or pre‑decode/transform your data
-      // before passing it to Qs.
-      if let val = value, !Utils.isEmpty(val), options.interpretNumericEntities,
-        charset == .isoLatin1
+      if options.interpretNumericEntities, charset == .isoLatin1,
+        DecodeValue.isContainer(value) || !DecodeValue.isFalsy(value)
       {
-        if let overflow = val as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-          value = interpretNumericEntitiesInOverflow(overflow)
+        let text: String
+        if let list = value as? DecodeList {
+          text = (0..<list.length).map { joinedText(list[$0]) }.joined(separator: ",")
         } else {
-          let text: String
-          if let arr = val as? [Any] {
-            text = arr.map { String(describing: $0) }.joined(separator: ",")
-          } else if let arrOpt = val as? [Any?] {
-            text = arrOpt.map { String(describing: $0 ?? NSNull()) }.joined(separator: ",")
-          } else {
-            text = String(describing: val)
-          }
-          value = Utils.interpretNumericEntities(text)
+          text = String(describing: value)
         }
+        value = Utils.interpretNumericEntities(text)
       }
 
-      // Force list-of-lists only when RHS is already an array (comma path).
-      if hadBracketedEmpty {
-        if let arr = value as? [Any] {
-          value = [arr]
-        } else if let arrOpt = value as? [Any?] {
-          value = [arrOpt.map { $0 ?? NSNull() }]
-        }
-        // else leave scalars as-is; parseObject will handle "[]"
+      // Force list-of-lists only when RHS is already a list (comma path).
+      if hadBracketedEmpty, value is DecodeList {
+        value = DecodeList([value])
       }
 
       // Match qs ordering: numeric-entity interpretation may collapse a comma
-      // array to a scalar before the soft list limit is applied. Bracketed
+      // list to a scalar before the soft list limit is applied. Bracketed
       // comma groups are wrapped first, so each group counts as one element.
-      if options.comma {
-        if let arr = value as? [Any], arr.count > options.listLimit {
-          value = try Utils.combine([], arr, options: options)
-        } else if let arr = value as? [Any?], arr.count > options.listLimit {
-          value = try Utils.combine([], arr, options: options)
-        }
+      if options.comma, let list = value as? DecodeList, list.length > options.listLimit {
+        value = try DecodeMerge.combine(DecodeList(), list, options: options)
       }
 
       // Duplicates handling (only arrayify on subsequent duplicates, like Kotlin)
-      let exists = (obj[key] != nil)
-      let shouldCombine = options.duplicates == .combine || (exists && hadBracketedEmpty)
-      if shouldCombine {
-        if exists {
-          let prev: Any? = obj[key] ?? nil
-          let combined = try Utils.combine(prev, value, options: options)
-          if let combinedArray = combined as? [Any?] {
-            obj[key] = combinedArray.map { $0 ?? NSNull() }  // normalize optionals
-          } else if let combinedArray = combined as? [Any] {
-            obj[key] = combinedArray
-          } else {
-            obj[key] = combined
-          }
-        } else {
-          obj[key] = value ?? NSNull()
+      if let existing = obj[key] {
+        if options.duplicates == .combine || hadBracketedEmpty {
+          obj[key] = try DecodeMerge.combine(existing, value, options: options)
+        } else if options.duplicates == .last {
+          obj[key] = value
         }
       } else {
-        switch options.duplicates {
-        case .combine:
-          preconditionFailure("combine duplicates must be handled before duplicate policy switch")
-        case .last:
-          obj[key] = value ?? NSNull()
-        case .first:
-          if !exists { obj[key] = value ?? NSNull() }
-        }
+        obj[key] = value
       }
     }
 
     return obj
+  }
+
+  /// Decodes one value token with the custom decoder (a `nil` result is `null`) or the
+  /// default decoder (which keeps the raw token when percent-decoding fails).
+  @inline(__always)
+  private static func decodeValueToken(
+    _ token: String,
+    options: DecodeOptions,
+    charset: String.Encoding
+  ) -> Any {
+    if let custom = options._decoder {
+      return DecodeInput.value(from: custom(token, charset, .value))
+    }
+    return Utils.decode(token, charset: charset) ?? token
+  }
+
+  /// `String(value)` for one element of a list joined by JavaScript `Array#join`.
+  @inline(__always)
+  private static func joinedText(_ value: Any?) -> String {
+    guard let value, !(value is NSNull), !(value is Undefined) else { return "" }
+    return String(describing: value)
   }
 
   @inline(__always)
@@ -997,54 +976,4 @@ extension QsSwift.Decoder {
 
     return first
   }
-
-  /// Decodes string payloads stored in overflow dictionaries so fallback path
-  /// remains consistent with the normal comma list decoding behavior.
-  private static func decodeOverflowElements(
-    _ overflow: [AnyHashable: Any],
-    options: DecodeOptions,
-    charset: String.Encoding
-  ) -> [AnyHashable: Any] {
-    var out = overflow
-
-    if let custom = options._decoder {
-      for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-        guard let scalar = rawValue as? String else { continue }
-        out[key] = custom(scalar, charset, .value) ?? NSNull()
-      }
-    } else {
-      for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-        guard let scalar = rawValue as? String else { continue }
-        out[key] = Utils.decode(scalar, charset: charset) ?? scalar
-      }
-    }
-
-    return out
-  }
-
-  /// Computes logical list length across supported internal representations.
-  private static func effectiveListLength(_ value: Any?) -> Int {
-    if let arr = value as? [Any] { return arr.count }
-    if let arrOpt = value as? [Any?] { return arrOpt.count }
-    if let overflow = value as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-      let metadataMax = Utils.overflowMaxIndex(overflow) ?? -1
-      let explicitMax = overflow.keys.compactMap(Utils.intIndex).max() ?? -1
-      return max(metadataMax, explicitMax) + 1
-    }
-    return 0
-  }
-
-  /// Applies numeric-entity interpretation to overflow-map string elements
-  /// without collapsing the indexed shape.
-  private static func interpretNumericEntitiesInOverflow(
-    _ overflow: [AnyHashable: Any]
-  ) -> [AnyHashable: Any] {
-    var out = overflow
-    for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-      guard let text = rawValue as? String else { continue }
-      out[key] = Utils.interpretNumericEntities(text)
-    }
-    return out
-  }
-
 }

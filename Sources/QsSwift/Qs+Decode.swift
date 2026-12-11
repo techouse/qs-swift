@@ -1,4 +1,3 @@
-// swiftlint:disable file_length
 import Foundation
 import OrderedCollections
 
@@ -173,20 +172,21 @@ extension Qs {
       return finalizeFlatDecodedObject(fastFlat, options: options, dropDepth: options.depth)
     }
 
-    // Build an ordered key/value view of the input
+    // Build an ordered key/value view of the input. Values are the decoder's own containers
+    // (`DecodeList` / `DecodeMap`) or scalars; see `DecodeInput`.
     let tmp: OrderedDictionary<String, Any> = try {
       switch input {
       case let string as String:
-        return try QsSwift.Decoder.parseQueryStringValues(string, options: options)
+        return try QsSwift.Decoder.parseQueryStringNodes(string, options: options)
 
       case let mapStringOptionalAny as [String: Any?]:
         return OrderedDictionary(
-          uniqueKeysWithValues: mapStringOptionalAny.map { ($0.key, $0.value ?? NSNull()) }
+          uniqueKeysWithValues: mapStringOptionalAny.map { ($0.key, DecodeInput.value(from: $0.value)) }
         )
 
       case let mapStringAny as [String: Any]:
         return OrderedDictionary(
-          uniqueKeysWithValues: mapStringAny.map { ($0.key, $0.value) }
+          uniqueKeysWithValues: mapStringAny.map { ($0.key, DecodeInput.value(from: $0.value)) }
         )
 
       case let mapAnyHashable as [AnyHashable: Any]:
@@ -209,140 +209,57 @@ extension Qs {
             rank[stringKey] = keyTypeRank
           }
         }
-        return od
+        return od.mapValues { DecodeInput.value(from: $0) }
 
       default:
         return [:]
       }
     }()
 
-    let finalOptions = options
-
     let decodeFromString = (input is String)
     let structuredScan: StructuredKeyScan = {
       guard decodeFromString else { return .empty }
-      return QsSwift.Decoder.scanStructuredKeys(tmp, options: finalOptions)
+      return QsSwift.Decoder.scanStructuredKeys(tmp, options: options)
     }()
 
-    if decodeFromString, !structuredScan.hasAnyStructuredSyntax {
-      var flatObj: [String: Any] = [:]
-      flatObj.reserveCapacity(tmp.count)
-      for (key, value) in tmp {
-        if key.isEmpty { continue }
-        flatObj[key] = value
-      }
-      return finalizeFlatDecodedObject(flatObj, options: finalOptions, dropDepth: options.depth)
+    let root = DecodeMap(minimumCapacity: tmp.count)
+    // Releases a partially merged graph iteratively if a limit error unwinds us.
+    defer {
+      DecodeFinalizer.dismantle(root)
+      for value in tmp.values { DecodeFinalizer.dismantle(value) }
     }
 
-    // Merge each parsed key structure into the final object, preserving order
-    var obj: [String: Any] = [:]
-    if !tmp.isEmpty {
-      let objectifyOverflow: ([AnyHashable: Any]) -> [String: Any] = { dict in
-        var out: [String: Any] = [:]
-        out.reserveCapacity(dict.count)
-        for (key, value) in dict where !Utils.isOverflowKey(key) {
-          if let idx = key as? Int {
-            out[String(idx)] = value
-          } else {
-            out[String(describing: key)] = value
-          }
+    for (key, value) in tmp {
+      if key.isEmpty { continue }
+
+      // A key without structure is stored as-is (merged with an earlier value under the
+      // same name), exactly as parsing it into `{key: value}` and merging would.
+      if decodeFromString
+        && !structuredScan.containsStructuredKey(key)
+        && !structuredScan.containsStructuredRoot(key)
+      {
+        if let existing = root[key] {
+          root.set(try DecodeMerge.merge(existing, value, options: options), for: key)
+        } else {
+          root.set(value, for: key)
         }
-        return out
+        continue
       }
 
-      for (key, value) in tmp {
-        if key.isEmpty { continue }
-        if decodeFromString
-          && !structuredScan.containsStructuredKey(key)
-          && !structuredScan.containsStructuredRoot(key)
-        {
-          if let existing = obj[key] {
-            obj[key] =
-              try Utils.merge(target: existing, source: value, options: finalOptions)
-              ?? existing
-          } else {
-            obj[key] = value
-          }
-          continue
-        }
-
-        let parsed = try QsSwift.Decoder.parseKeys(
+      guard
+        let parsed = try QsSwift.Decoder.parseKeysNode(
           givenKey: key,
           value: value,
-          options: finalOptions,
+          options: options,
           valuesParsed: decodeFromString
         )
+      else { continue }
 
-        // (a) If the first parsed thing is a map, adopt it wholesale (fast path)
-        if obj.isEmpty, let firstMap = parsed as? [String: Any] {
-          obj = firstMap
-          continue
-        }
-        if obj.isEmpty, let overflow = parsed as? [AnyHashable: Any],
-          Utils.isOverflow(overflow)
-        {
-          obj = objectifyOverflow(overflow)
-          continue
-        }
-
-        // (b) If the first parsed thing is a *list* (e.g. top-level "[]"),
-        //     objectify it as "0","1",... so tests like "[]=&a=b" pass.
-        if obj.isEmpty, let firstList = parsed as? [Any] {
-          var indexedMap: [String: Any] = [:]
-          for (index, element) in firstList.enumerated() where !(element is Undefined) {
-            indexedMap[String(index)] = element
-          }
-          obj = indexedMap
-          continue
-        }
-
-        // (c) Otherwise, merge into the existing object
-        //
-        // NOTE: Only objectify top-level *list* fragments to {"0":..., "1":...}.
-        // If `parsed` is nil, do not merge (avoids creating a "nil" key on inputs like "&").
-        if let list = parsed as? [Any] {
-          // Top-level array fragment → convert to string-indexed map,
-          // dropping Undefined placeholders so we only add real values.
-          var indexed: [String: Any] = [:]
-          for (index, element) in list.enumerated() where !(element is Undefined) {
-            indexed[String(index)] = element
-          }
-          if let merged = try Utils.merge(
-            target: obj,
-            source: indexed,
-            options: finalOptions
-          )
-            as? [String: Any]
-          {
-            obj = merged
-          }
-        } else if let overflow = parsed as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-          let indexed = objectifyOverflow(overflow)
-          if let merged = try Utils.merge(
-            target: obj,
-            source: indexed,
-            options: finalOptions
-          )
-            as? [String: Any]
-          {
-            obj = merged
-          }
-        } else if let parsed = parsed {
-          // Non-array, non-nil fragment → merge as-is
-          if let merged = try Utils.merge(
-            target: obj,
-            source: parsed,
-            options: finalOptions
-          )
-            as? [String: Any]
-          {
-            obj = merged
-          }
-        }  // else: parsed == nil → nothing to merge
-      }
+      // Merging a fragment into a map always merges in place.
+      _ = try DecodeMerge.merge(root, parsed, options: options)
     }
 
-    return finalizeDecodedObject(obj, options: finalOptions, dropDepth: options.depth)
+    return DecodeFinalizer.finalize(root, allowSparseLists: options.allowSparseLists)
   }
 
   @usableFromInline
