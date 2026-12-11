@@ -84,10 +84,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
-            xcode: '15.4'
-            swift: '5.10'
-            experimental: true
           - runner: macos-15
             xcode: '16.2'
             swift: '6.0'
@@ -134,7 +130,6 @@ jobs:
         run: echo "::warning::Using experimental CI lane on ${{ matrix.runner }} with Xcode ${{ env.XCODE_VERSION }} / Swift ${{ env.SWIFT_VERSION }}. This job is allowed to fail."
 
       - name: Cache SwiftPM artifacts
-        if: ${{ matrix.swift != '5.10' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -146,19 +141,10 @@ jobs:
             spm-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-
 
       - name: Run tests with coverage
-        if: ${{ matrix.swift != '5.10' }}
         env:
           SKIP_EXPENSIVE_TESTS: 1
           SWIFT_DETERMINISTIC_HASHING: 1
         run: bash scripts/coverage.sh
-
-      - name: Build tests only (Swift 5.10 compatibility smoke check)
-        if: ${{ matrix.swift == '5.10' }}
-        env:
-          SWIFT_DETERMINISTIC_HASHING: 1
-        run: |
-          set -euxo pipefail
-          swift build -c debug --build-tests
 
       - name: Run deep Swift encode regression with Address Sanitizer
         if: ${{ !matrix.experimental && (matrix.runner != 'macos-26' || matrix.swift != '6.2') }}
@@ -187,7 +173,6 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload coverage to Codecov
-        if: ${{ matrix.swift != '5.10' }}
         uses: codecov/codecov-action@v7
         with:
           files: coverage/info.lcov
@@ -353,7 +338,8 @@ jobs:
     permissions:
       contents: read
     name: ${{ format('Swift tests (Ubuntu, Swift {0}{1})', matrix.swift, matrix.experimental && ' — experimental' || '') }}
-    runs-on: ubuntu-latest
+    # swift.org publishes Ubuntu 26.04 toolchains (today's ubuntu-latest) only from Swift 6.4.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     continue-on-error: ${{ matrix.experimental }}
     needs: [ swift-lint, clang-format ]
@@ -363,14 +349,19 @@ jobs:
       matrix:
         include:
           - swift: '6.0'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.1'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.2'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.3'
+            runner: ubuntu-24.04
             experimental: false
           - swift: '6.4'
+            runner: ubuntu-latest
             experimental: false
     env:
       SWIFT_VERSION: ${{ matrix.swift }}

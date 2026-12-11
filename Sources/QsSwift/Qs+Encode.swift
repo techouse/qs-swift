@@ -72,7 +72,7 @@ extension Qs {
       // Preserve insertion order, normalize heterogeneous keys
       var od = OrderedDictionary<String, Any>()
       od.reserveCapacity(odAH.count)
-      for (key, value) in odAH { od[String(describing: key)] = value }
+      for (key, value) in odAH { od[JsNumber.describe(key)] = value }
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -80,15 +80,7 @@ extension Qs {
       // Plain dictionary with non-String keys → stringified keys; order = hash map traversal
       var od = OrderedDictionary<String, Any>()
       od.reserveCapacity(dictAH.count)
-      for (key, value) in dictAH { od[String(describing: key)] = value }
-      obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
-      objKeys = Array(od.keys)
-
-    } else if let nd = data as? NSDictionary {
-      // Bridge NSDictionary; enumeration order is not guaranteed/deterministic
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(nd.count)
-      nd.forEach { key, value in od[String(describing: key)] = value }
+      for (key, value) in dictAH { od[JsNumber.describe(key)] = value }
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -121,7 +113,7 @@ extension Qs {
       } else if let mapAnyHashable = filtered as? [AnyHashable: Any] {
         var out: [String: Any] = [:]
         out.reserveCapacity(mapAnyHashable.count)
-        for (key, value) in mapAnyHashable { out[String(describing: key)] = value }
+        for (key, value) in mapAnyHashable { out[JsNumber.describe(key)] = value }
         obj = out
         objKeys = Array(
           OrderedDictionary(uniqueKeysWithValues: out.map { ($0.key, $0.value) }).keys
@@ -129,11 +121,6 @@ extension Qs {
       } else if let ordered = filtered as? OrderedDictionary<String, Any> {
         obj = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.value) })
         objKeys = Array(ordered.keys)
-      } else if let nd = filtered as? NSDictionary {
-        var out: [String: Any] = [:]
-        nd.forEach { key, value in out[String(describing: key)] = value }
-        obj = out
-        objKeys = Array(out.keys)
       } else if let array = filtered as? [Any] {
         var od = OrderedDictionary<String, Any>()
         for (index, element) in array.enumerated() { od[String(index)] = element }

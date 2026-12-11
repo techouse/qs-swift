@@ -433,7 +433,7 @@
     internal static func stringifyKey(_ key: Any) -> String {
       if let key = key as? String { return key }
       if let key = key as? NSString { return key as String }
-      if let key = key as? NSNumber { return key.stringValue }
+      if let key = key as? NSNumber { return JsNumber.string(for: key) ?? key.stringValue }
       // We intentionally use `String(describing:)` so non-string keys (NSNumber, NSObject subclasses)
       // become a readable string and round-trip deterministically in the encoder.
       return String(describing: key)
