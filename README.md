@@ -418,6 +418,20 @@ try Qs.encode(["a": "b", "c": "d"], options: .init(addQueryPrefix: true))  // "?
 try Qs.encode(["a": "b", "c": "d"], options: .init(delimiter: ";"))        // "a=b;c=d"
 ```
 
+### Numbers
+
+`Double`, `Float` and `CGFloat` values, and `NSNumber`s created from a `double` or `float`, are written like JavaScript
+`String(x)`: the shortest digits that round-trip, plain notation from `1e-7` up to `1e21`, otherwise a lower-case
+exponent with a sign, and no trailing `.0`. `-0.0` becomes `0`, and `nan` and `inf` become `NaN` and `Infinity`. A
+`Float` keeps its own shortest digits (`Float(0.1)` is `0.1`). Integers, `Bool` and `Decimal` are unchanged.
+
+```swift
+try Qs.encode(["a": 1e20], options: .init(encode: false))   // "a=100000000000000000000"
+try Qs.encode(["a": 1e21], options: .init(encode: false))   // "a=1e+21"
+try Qs.encode(["a": 1e-7], options: .init(encode: false))   // "a=1e-7"
+try Qs.encode(["a": 2.0], options: .init(encode: false))    // "a=2"
+```
+
 ### Dates
 
 ```swift

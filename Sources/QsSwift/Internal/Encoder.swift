@@ -370,7 +370,7 @@ internal enum Encoder {
         } else if let intKey = key as? Int {
           rawKey = String(intKey)
         } else {
-          rawKey = String(describing: key)
+          rawKey = JsNumber.describe(key)
         }
         let encodedKey: String = {
           if config.allowDots && config.encodeDotInKeys {
@@ -526,7 +526,7 @@ extension QsSwift.Encoder {
             guard cursor.count == 1 else { return nil }
             let enumerator = cursor.keyEnumerator()
             guard let keyObject = enumerator.nextObject() else { return nil }
-            let key = String(describing: keyObject)
+            let key = JsNumber.describe(keyObject)
             chainKeys.append(key)
             suffixReserve += key.count + 2
 
@@ -803,7 +803,7 @@ extension QsSwift.Encoder {
     if let data = materialized as? Data {
       return describeData(data, charset: charset)
     }
-    return String(describing: materialized)
+    return JsNumber.describe(materialized)
   }
 
   /// Converts a value to an array if it is an array-like type.
@@ -825,7 +825,7 @@ extension QsSwift.Encoder {
     if let data = materialized as? Data {
       return describeData(data, charset: charset)
     }
-    return String(describing: materialized)
+    return JsNumber.describe(materialized)
   }
 
   @inline(__always)

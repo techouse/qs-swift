@@ -30,7 +30,7 @@ extension QsSwift.Utils {
     switch value {
     case let data as Data: str = String(data: data, encoding: charset) ?? ""
     case let stringValue as String: str = stringValue
-    default: str = String(describing: value ?? "")
+    default: str = JsNumber.describe(value ?? "")
     }
     if str.isEmpty { return "" }
 

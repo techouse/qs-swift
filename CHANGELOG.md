@@ -1,3 +1,7 @@
+## 1.5.1
+
+- [FIX] write `Double`, `Float`, `CGFloat` and floating-point `NSNumber` values like JavaScript `String(x)`, as Node `qs` does: `1e20` as `100000000000000000000`, `1e-6` as `0.000001`, `1e-7` as `1e-7` (not `1e-07`), `1e21` as `1e+21`, `2.0` as `2`, `-0.0` as `0`, and `nan`/`inf` as `NaN`/`Infinity`; this applies to values, comma lists and keys, including values passed through the Objective-C bridge.
+
 ## 1.5.0
 
 - [FEAT] add Swift/Objective-C encode depth limits with unlimited defaults and stable depth-error metadata.
