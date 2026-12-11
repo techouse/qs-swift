@@ -180,6 +180,27 @@ struct JsNumberTests {
     )
   }
 
+  @Test("keeps NSDecimalNumber digits")
+  func keepsNSDecimalNumberDigits() throws {
+    // NSDecimalNumber reports objCType "d" but is not converted through Double.
+    let decimal = NSDecimalNumber(string: "1.2345678901234567890")
+    #expect(JsNumber.string(for: decimal) == nil)
+    #expect(try Qs.encode(["a": decimal], options: EncodeOptions(encode: false)) == "a=1.234567890123456789")
+  }
+
+  @Test("formats integral floating-point NSNumber keys like JavaScript")
+  func formatsIntegralNSNumberKeys() throws {
+    #if canImport(ObjectiveC)
+      // 1000000000000000128.0 also fits in an Int, but JavaScript writes its shortest digits.
+      // setObject(_:forKey:) keeps the double; a Swift dictionary literal would make it an Int64.
+      let nested = NSMutableDictionary()
+      nested.setObject("x", forKey: NSNumber(value: 1_000_000_000_000_000_128.0))
+      nested.setObject("y", forKey: NSNumber(value: 2.0))
+      let encoded = try Qs.encode(["a": nested], options: EncodeOptions(encode: false))
+      #expect(encoded.split(separator: "&").sorted() == ["a[1000000000000000100]=x", "a[2]=y"])
+    #endif
+  }
+
   @Test("encodes NSNumber floats like qs")
   func encodesNSNumberFloats() throws {
     #if canImport(ObjectiveC)

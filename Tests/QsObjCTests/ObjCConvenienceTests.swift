@@ -119,5 +119,23 @@
         }
       }
     }
+
+    // MARK: numeric keys
+
+    @Test("floating-point NSNumber keys are written like JavaScript")
+    func floatingPointNSNumberKeys() {
+      // setObject(_:forKey:) keeps the doubles; a Swift dictionary literal would make them Int64s.
+      let data = NSMutableDictionary()
+      data.setObject("w", forKey: NSNumber(value: 1_000_000_000_000_000_128.0))
+      data.setObject("x", forKey: NSNumber(value: 1e20))
+      data.setObject("y", forKey: NSNumber(value: 0.5))
+      data.setObject("z", forKey: NSNumber(value: 3))
+      let encoded = QsBridge.encodeOrNil(data) as String?
+      #expect(
+        encoded?.split(separator: "&").sorted() == [
+          "0.5=y", "100000000000000000000=x", "1000000000000000100=w", "3=z",
+        ]
+      )
+    }
   }
 #endif

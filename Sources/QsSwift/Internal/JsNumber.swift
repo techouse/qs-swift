@@ -4,7 +4,7 @@ import Foundation
 /// `Number::toString`): the shortest digits that round-trip, plain notation for `1e-6 <= |x| < 1e21`,
 /// otherwise an exponent with a lower-case `e` and an explicit sign (`1e+21`, `1e-7`), no trailing
 /// `.0`, `0` for negative zero, and `NaN`, `Infinity`, `-Infinity`.
-internal enum JsNumber {
+package enum JsNumber {
   /// Formats a `Double` like JavaScript `String(x)`.
   @usableFromInline
   static func format(_ value: Double) -> String {
@@ -30,10 +30,9 @@ internal enum JsNumber {
   /// The JavaScript form of a floating-point scalar, or `nil` for anything else.
   ///
   /// Covers native `Double`, `Float` and `CGFloat` values and `NSNumber`s created from a `double`
-  /// or `float`, also inside an `AnyHashable` key. Booleans and integers, including `NSNumber`s
-  /// created from them, return `nil`.
-  @usableFromInline
-  static func string(for value: Any) -> String? {
+  /// or `float`, also inside an `AnyHashable` key. Booleans, integers and `NSDecimalNumber`s,
+  /// including `NSNumber`s created from them, return `nil`. The Objective-C bridge uses it too.
+  package static func string(for value: Any) -> String? {
     if type(of: value) == AnyHashable.self, let hashable = value as? AnyHashable {
       return string(for: hashable.base)
     }
@@ -48,7 +47,10 @@ internal enum JsNumber {
       break
     }
     // Swift bridges native numbers to NSNumber, so only accept genuine NSNumber instances here.
-    guard type(of: value) is NSNumber.Type, let number = value as? NSNumber else { return nil }
+    // NSDecimalNumber also reports "d", but its decimal digits would be lost as a Double.
+    guard type(of: value) is NSNumber.Type, !(type(of: value) is NSDecimalNumber.Type),
+      let number = value as? NSNumber
+    else { return nil }
     switch String(cString: number.objCType) {
     case "d": return format(number.doubleValue)
     case "f": return format(number.floatValue)

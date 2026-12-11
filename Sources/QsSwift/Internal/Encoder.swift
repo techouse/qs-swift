@@ -367,6 +367,9 @@ internal enum Encoder {
         let rawKey: String
         if let stringKey = key as? String {
           rawKey = stringKey
+        } else if let number = JsNumber.string(for: key) {
+          // Before the Int cast, which an integral floating-point NSNumber would also pass.
+          rawKey = number
         } else if let intKey = key as? Int {
           rawKey = String(intKey)
         } else {
