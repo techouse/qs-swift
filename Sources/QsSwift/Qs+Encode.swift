@@ -84,14 +84,6 @@ extension Qs {
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
-    } else if let nd = data as? NSDictionary {
-      // Bridge NSDictionary; enumeration order is not guaranteed/deterministic
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(nd.count)
-      nd.forEach { key, value in od[JsNumber.describe(key)] = value }
-      obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
-      objKeys = Array(od.keys)
-
     } else if let arr = data as? [Any] {
       // Promote array → object with string indices.
       var od = OrderedDictionary<String, Any>()
@@ -129,11 +121,6 @@ extension Qs {
       } else if let ordered = filtered as? OrderedDictionary<String, Any> {
         obj = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.value) })
         objKeys = Array(ordered.keys)
-      } else if let nd = filtered as? NSDictionary {
-        var out: [String: Any] = [:]
-        nd.forEach { key, value in out[JsNumber.describe(key)] = value }
-        obj = out
-        objKeys = Array(out.keys)
       } else if let array = filtered as? [Any] {
         var od = OrderedDictionary<String, Any>()
         for (index, element) in array.enumerated() { od[String(index)] = element }
