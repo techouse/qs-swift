@@ -8,7 +8,8 @@ extension QsSwift.Decoder {
   /// - If `options.comma == true` and `value` is a non-empty `String` containing commas,
   ///   split it into a `[String]` (preserving empty segments). Example: `"a,,b"` → `["a", "", "b"]`.
   /// - If `throwOnLimitExceeded == true`, validates every comma group before splitting and
-  ///   validates the *next* scalar append (`currentListLength`) against `listLimit`.
+  ///   validates the *next* scalar append to a non-empty list (`currentListLength`) against
+  ///   `listLimit`.
   /// - Comma groups under `[]=` are nested values and count as one outer list element.
   ///
   /// - Parameters:
@@ -39,7 +40,9 @@ extension QsSwift.Decoder {
       return splitCommaValue(stringVal)
     }
 
-    if options.throwOnLimitExceeded, currentListLength >= options.listLimit {
+    // Only growing an existing list can exceed the limit: a scalar is not a list, even at
+    // a zero or negative `listLimit` (qs 6.17.0, #627).
+    if options.throwOnLimitExceeded, currentListLength > 0, currentListLength >= options.listLimit {
       throw DecodeError.listLimitExceeded(limit: options.listLimit)
     }
 

@@ -130,8 +130,12 @@ extension QsSwift.Decoder {
         }
         key = decodedKey
 
-        // Determine current list length for limit checks (only if key already has a list)
-        let currentLen = (obj[key] as? DecodeList)?.length ?? 0
+        // The list this value would grow, for limit checks: only an existing list that the
+        // value is combined with counts, not one that `duplicates` keeps or replaces.
+        let currentLen: Int = {
+          guard options.duplicates == .combine || hadBracketedEmpty else { return 0 }
+          return (obj[key] as? DecodeList)?.length ?? 0
+        }()
 
         let parsed = try parseListValue(
           rhs,
@@ -471,10 +475,6 @@ extension QsSwift.Decoder {
     let value: Any = try {
       if splitOffset == -1 {
         return options.strictNullHandling ? NSNull() : ""
-      }
-
-      if options.throwOnLimitExceeded, options.listLimit <= 0 {
-        throw DecodeError.listLimitExceeded(limit: options.listLimit)
       }
 
       let rhsRange = (tokenRange.lowerBound + splitOffset + 1)..<tokenRange.upperBound

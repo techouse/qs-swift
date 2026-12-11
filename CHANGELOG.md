@@ -1,5 +1,6 @@
 ## Unreleased
 
+- [FIX] decode: a scalar never exceeds a zero or negative `listLimit`, even with `throwOnLimitExceeded` (`a=b&c[d]=e` with `listLimit: 0` no longer throws); only building or growing a list does, matching `qs@6.17.0` (#627). A comma list that `duplicates: .first`/`.last` keeps or replaces no longer counts toward the limit of the next value.
 - [CHORE] decode: build results from internal reference-typed list/map containers and merge them with an iterative port of Node `qs`'s `utils.merge`/`utils.combine`; caller-supplied object input is copied first, so it is never mutated, and a Foundation container that contains itself is cut at the back-reference (`NSNull`). A scalar appended to an overflowed list now continues after the list's highest index, as in `qs@6.16.0` (`a[2]=v1&a=v5&a=v7&[a]x=v9` with `listLimit: 1, parseLists: false`).
 
 ## 1.5.1

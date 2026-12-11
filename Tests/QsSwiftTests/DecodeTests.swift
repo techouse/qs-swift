@@ -327,13 +327,21 @@ struct DecodeTests {
     }
   }
 
-  @Test("comma helper: listLimit 0 throws before scalar append")
-  func testParseListValue_ZeroLimitThrowsImmediately() {
+  @Test("comma helper: listLimit 0 allows a scalar but rejects growing a list (qs 6.17.0)")
+  func testParseListValue_ZeroLimitThrowsImmediately() throws {
+    // qs 6.17.0 (#627): a scalar is not a list, so it never exceeds a zero limit.
+    let scalar = try Decoder.parseListValue(
+      "value",
+      options: .init(listLimit: 0, throwOnLimitExceeded: true),
+      currentListLength: 0
+    )
+    #expect(scalar as? String == "value")
+
     #expect(throws: DecodeError.listLimitExceeded(limit: 0)) {
       _ = try Decoder.parseListValue(
         "value",
         options: .init(listLimit: 0, throwOnLimitExceeded: true),
-        currentListLength: 0
+        currentListLength: 1
       )
     }
   }
@@ -966,9 +974,12 @@ struct DecodeTests {
     #expect(overflow?["0"] as? String == "x")
     #expect(overflow?["1"] as? String == "y")
 
+    // qs 6.17.0 (#627): a single scalar builds no list, so only the duplicate throws.
+    let single = try Qs.decode("a=x", options: DecodeOptions(listLimit: -1, throwOnLimitExceeded: true))
+    #expect(single["a"] as? String == "x")
     #expect(throws: DecodeError.listLimitExceeded(limit: -1)) {
       _ = try Qs.decode(
-        "a=x",
+        "a=x&a=y",
         options: DecodeOptions(listLimit: -1, throwOnLimitExceeded: true)
       )
     }
