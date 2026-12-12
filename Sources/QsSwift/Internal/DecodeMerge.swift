@@ -177,6 +177,27 @@ internal enum DecodeMerge {
 
   // MARK: - combine
 
+  /// `combine` for repeated query keys. When `firstIsOwned` (the caller built `first` with an
+  /// earlier `combine` and nothing else holds it), a list grows in place instead of being
+  /// copied, so `n` repeated keys combine in linear time (qs 6.17.2 557c8624). The result,
+  /// limit checks and errors are the same as `combine`'s.
+  static func combine(_ first: Any, _ second: Any, options: DecodeOptions, firstIsOwned: Bool) throws -> Any {
+    guard firstIsOwned, let list = first as? DecodeList, !((second as? DecodeMap)?.isOverflow ?? false) else {
+      return try combine(first, second, options: options)
+    }
+    let addedLength = (second as? DecodeList)?.length ?? 1
+    if list.length > options.listLimit || addedLength > options.listLimit - list.length {
+      if options.throwOnLimitExceeded { throw limitError(options) }
+      return try combine(first, second, options: options)
+    }
+    if let other = second as? DecodeList {
+      list.appendSpreading(other)
+    } else {
+      list.append(second)
+    }
+    return list
+  }
+
   /// Concatenates `first` and `second` into a list (spreading lists one level), or appends to
   /// `first` when it is already an overflowed list. Mirrors `qs`'s `utils.combine`.
   static func combine(_ first: Any, _ second: Any, options: DecodeOptions) throws -> Any {

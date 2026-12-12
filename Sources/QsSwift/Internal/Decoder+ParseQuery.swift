@@ -44,6 +44,8 @@ extension QsSwift.Decoder {
     options: DecodeOptions = .init()
   ) throws -> OrderedDictionary<String, Any> {
     var obj: OrderedDictionary<String, Any> = [:]
+    // Keys whose value an earlier duplicate combine built (see `DecodeMerge.combine(_:_:options:firstIsOwned:)`).
+    var combinedKeys = Set<String>()
 
     // Strip "?" if requested (do not globally normalize %5B/%5D; normalize only within the key slice).
     let cleanStr =
@@ -176,9 +178,17 @@ extension QsSwift.Decoder {
       // Duplicates handling (only arrayify on subsequent duplicates, like Kotlin)
       if let existing = obj[key] {
         if options.duplicates == .combine || hadBracketedEmpty {
-          obj[key] = try DecodeMerge.combine(existing, value, options: options)
+          // A value an earlier combine built is ours to grow in place.
+          obj[key] = try DecodeMerge.combine(
+            existing,
+            value,
+            options: options,
+            firstIsOwned: combinedKeys.contains(key)
+          )
+          combinedKeys.insert(key)
         } else if options.duplicates == .last {
           obj[key] = value
+          combinedKeys.remove(key)
         }
       } else {
         obj[key] = value

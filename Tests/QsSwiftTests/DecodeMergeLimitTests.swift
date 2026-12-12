@@ -10,6 +10,46 @@ import Foundation
 
 /// `listLimit` checks inside the decode merge, at parity with Node `qs` 6.17.x.
 struct DecodeMergeLimitTests {
+  @Test("an owned duplicate accumulator grows in place until listLimit")
+  func duplicateAccumulator() throws {
+    let options = DecodeOptions(listLimit: 1024)
+    let input = DecodeList([0 as Any])
+    let initial = try DecodeMerge.combine(input, 1, options: options, firstIsOwned: false)
+    let owned = try #require(initial as? DecodeList)
+    #expect(owned !== input)
+    for index in 2..<1024 {
+      let next = try DecodeMerge.combine(owned, index, options: options, firstIsOwned: true)
+      #expect(next as? DecodeList === owned)
+    }
+    #expect(input.count == 1)
+    #expect(owned.count == 1024)
+    #expect(throws: DecodeError.listLimitExceeded(limit: 1024)) {
+      try DecodeMerge.combine(owned, 1024, options: options.copy(throwOnLimitExceeded: true), firstIsOwned: true)
+    }
+    #expect(owned.count == 1024)
+    let overflow = try DecodeMerge.combine(owned, 1024, options: options, firstIsOwned: true)
+    #expect((overflow as? DecodeMap)?.overflowMaxIndex == 1024)
+    #expect((overflow as? DecodeMap)?["1024"] as? Int == 1024)
+  }
+
+  @Test("interleaved duplicates grow independently and preserve comma groups and decoder types")
+  func interleavedDuplicates() throws {
+    let options = DecodeOptions(
+      decoder: { value, _, kind in
+        if kind == .key { return value }
+        return Int(value ?? "")
+      },
+      listLimit: 5,
+      comma: true
+    )
+    let result = try Qs.decode("a=1&b[]=1,2&a=2&b[]=3&a=3,4&b[]=4,5&a=5", options: options)
+    #expect(result["a"] as? [Int] == [1, 2, 3, 4, 5])
+    #expect(deepEqual(result["b"], [[1, 2], 3, [4, 5]] as [Any]))
+    let oversized = try Qs.decode("a=1&a=2&a=3,4,5,6,7,8", options: options)
+    let map = try #require(oversized["a"] as? [String: Int])
+    #expect((0..<8).compactMap { map[String($0)] } == Array(1...8))
+  }
+
   // MARK: - qs 6.17.1: count present elements, not holes
 
   @Test("counts the elements of a sparse indexed list on merge, not its holes")
