@@ -315,7 +315,9 @@ struct EncodeTests {
     #expect(encoded.hasPrefix("?utf8=%26%2310003%3B"))
     let printable = encoded.removingPercentEncoding ?? encoded
     #expect(printable.contains("alpha=A"))
-    #expect(printable.contains("beta%2Ekey%2Elist[]=x"))
+    // The literal dot in "beta.key" is encoded; the structural separator before "list" is
+    // not (qs 6.17.1).
+    #expect(printable.contains("beta%2Ekey.list[]=x"))
     #expect(printable.contains("gamma=3"))
 
     let iterableOutput = try Qs.encode(

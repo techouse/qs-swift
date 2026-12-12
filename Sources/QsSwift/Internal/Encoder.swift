@@ -307,7 +307,10 @@ internal enum Encoder {
           nextKeyState = objectKeyState(for: obj, seqList: seqList, config: config, depth: frame.depth)
         }
 
-        let pathForChildren = config.encodeDotInKeys ? frame.path.asDotEncoded() : frame.path
+        // Each key segment encodes its own literal dots (the top-level key in `Qs.encode`,
+        // nested keys below), so the structural `.` separators in the inherited path stay
+        // plain (qs 6.17.1).
+        let pathForChildren = frame.path
         let shouldAppendRoundTripMarker =
           config.isCommaListFormat
           && config.commaRoundTrip
