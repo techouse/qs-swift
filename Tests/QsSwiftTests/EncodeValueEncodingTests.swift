@@ -61,7 +61,7 @@ struct EncodeValueEncodingTests {
       encodeValuesOnly: true
     )
     #expect(try Qs.encode(["a": ["b", "c"]], options: options) == "a=B,C")
-    #expect(calls.items.map(\.0) == ["b", "c"])
+    #expect(calls.items.map { $0.0 } == ["b", "c"])
     #expect(calls.items.allSatisfy { $0.1 == .utf8 && $0.2 == .rfc3986 })
   }
 
