@@ -26,7 +26,7 @@ private func unlimited(listLimit: Int = .max) -> DecodeOptions {
 private func decodeWorkload(
   _ name: String,
   options: @escaping (Int) -> DecodeOptions = { _ in unlimited() },
-  _ part: @escaping (Int) -> String
+  part: @escaping (Int) -> String
 ) -> ScalingWorkload {
   ScalingWorkload(name: name) { size in
     let input = query(size, part)
@@ -50,21 +50,23 @@ let scalingWorkloads: [ScalingWorkload] = [
   },
   decodeWorkload("list of maps a[i][k]") { "a[\($0 / 2)][k\($0 % 2)]=\($0)" },
   decodeWorkload("mixed scalar/container") { $0 % 2 == 0 ? "a[k\($0)]=\($0)" : "a=\($0)" },
-  decodeWorkload("soft overflow a[]= (limit 20)", options: { _ in unlimited(listLimit: 20) }) { "a[]=\($0)" },
-  decodeWorkload("duplicates past soft overflow (limit 20)", options: { _ in unlimited(listLimit: 20) }) {
-    "a=\($0)"
-  },
-  decodeWorkload("indices past listLimit 20", options: { _ in unlimited(listLimit: 20) }) { "a[\($0)]=\($0)" },
+  decodeWorkload("soft overflow a[]= (limit 20)", options: { _ in unlimited(listLimit: 20) }, part: { "a[]=\($0)" }),
+  decodeWorkload(
+    "duplicates past soft overflow (limit 20)",
+    options: { _ in unlimited(listLimit: 20) },
+    part: { "a=\($0)" }
+  ),
+  decodeWorkload("indices past listLimit 20", options: { _ in unlimited(listLimit: 20) }, part: { "a[\($0)]=\($0)" }),
   decodeWorkload(
     "strict limit, not hit (a[]=)",
-    options: { size in DecodeOptions(listLimit: size, parameterLimit: .max, throwOnLimitExceeded: true) }
-  ) { "a[]=\($0)" },
+    options: { size in DecodeOptions(listLimit: size, parameterLimit: .max, throwOnLimitExceeded: true) },
+    part: { "a[]=\($0)" }
+  ),
   decodeWorkload(
     "duplicates with comma enabled",
-    options: { _ in DecodeOptions(listLimit: .max, comma: true, parameterLimit: .max) }
-  ) {
-    "a=\($0)"
-  },
+    options: { _ in DecodeOptions(listLimit: .max, comma: true, parameterLimit: .max) },
+    part: { "a=\($0)" }
+  ),
   ScalingWorkload(name: "comma a=1,2,…") { size in
     let input = "a=" + (0..<size).map(String.init).joined(separator: ",")
     _ = try Qs.decode(input, options: DecodeOptions(listLimit: .max, comma: true))
@@ -90,8 +92,9 @@ let scalingWorkloads: [ScalingWorkload] = [
         listLimit: .max,
         parameterLimit: .max
       )
-    }
-  ) { "a=\($0)" },
+    },
+    part: { "a=\($0)" }
+  ),
   ScalingWorkload(name: "object input a[i]") { size in
     var input: [String: Any] = [:]
     for index in 0..<size { input["a[\(index)]"] = "\(index)" }
@@ -123,6 +126,9 @@ func runScaling() throws {
   let runs = max(1, Int(env["RUNS"] ?? "") ?? 3)
   let budget = Double(env["BUDGET_MS"] ?? "") ?? 4000
   let only = env["ONLY"]?.lowercased()
+  let checkScaling = env["CHECK_SCALING"] == "1"
+  var checked = 0
+  var failures: [String] = []
 
   print("Swift release build, 1 warm-up + median of \(runs) runs per size; budget \(Int(budget)) ms")
   print("| workload | size | ms | ×4 ratio |")
@@ -136,12 +142,22 @@ func runScaling() throws {
       samples.sort()
       let median = samples[samples.count / 2]
       medians[size] = median
-      let ratio = medians[size / 4].map { String(format: "%.1f", median / max($0, 0.001)) } ?? ""
+      let growth = size.isMultiple(of: 4) ? medians[size / 4].map { median / max($0, 0.001) } : nil
+      let ratio = growth.map { String(format: "%.1f", $0) } ?? ""
+      if checkScaling, let growth, size >= 4000 {
+        checked += 1
+        if growth > 10 { failures.append("\(workload.name) at \(size): \(ratio)×") }
+      }
       print(String(format: "| %@ | %d | %.2f | %@ |", workload.name, size, median, ratio))
       if median > budget {
         print("| \(workload.name) | larger sizes skipped (over budget) | | |")
         break
       }
     }
+  }
+  if checkScaling && (checked == 0 || !failures.isEmpty) {
+    let message = checked == 0 ? "No 4× comparison at size 4000 or higher" : failures.joined(separator: "\n")
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
   }
 }
