@@ -70,14 +70,14 @@ internal enum DecodeMerge {
           return .done(map)
         }
         if options.strictMerge {
-          return .done(DecodeList([map as Any, source]))
+          return .done(try limitedPair(map, source, options: options))
         }
         let key = String(describing: source)
         if !key.isEmpty { map.set(true, for: key) }
         return .done(map)
       }
 
-      return .done(DecodeList([target, source]))
+      return .done(try limitedPair(target, source, options: options))
     }
 
     if !DecodeValue.isContainer(target) {
@@ -173,6 +173,17 @@ internal enum DecodeMerge {
       map.set(value, at: index)
     }
     return map
+  }
+
+  /// `qs`'s `limitedPair`: the two-element list built for colliding values, which is subject to
+  /// `listLimit` like any other list (qs 6.17.1).
+  static func limitedPair(_ first: Any, _ second: Any, options: DecodeOptions) throws -> Any {
+    let pair = DecodeList([first, second])
+    if pair.length > options.listLimit {
+      if options.throwOnLimitExceeded { throw limitError(options) }
+      return overflowObject(pair)
+    }
+    return pair
   }
 
   /// `markOverflow(arrayToObject(list), list.length - 1)`.
@@ -338,7 +349,9 @@ private final class MapMergeFrame: Frame {
   /// Overflow bookkeeping after each key, as in `qs`.
   private func didStore(_ key: String) {
     if let sourceMax = sourceOverflowMaxIndex, !accumulator.isOverflow {
-      accumulator.overflowMaxIndex = sourceMax
+      // Continue after the highest index either side holds (qs 6.17.1), so a later value
+      // never overwrites a numeric key the target already had.
+      accumulator.overflowMaxIndex = accumulator.maxNumericIndex(atLeast: sourceMax)
     }
     if let current = accumulator.overflowMaxIndex, let index = DecodeKeys.numericIndex(key),
       index > current

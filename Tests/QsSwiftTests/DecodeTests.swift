@@ -691,20 +691,22 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.15.3: overflow values merge with bracket assignments by index")
-  func qs6153_overflowValuesMergeWithBracketAssignments() throws {
+  @Test("qs 6.17.1: overflow values merge with bracket assignments by index")
+  func qs6171_overflowValuesMergeWithBracketAssignments() throws {
+    // Two scalars colliding at one index form a pair, which qs 6.17.1 limits like any list:
+    // at listLimit 1 it overflows too (qs 6.15.3 kept ["1", "x"]).
     let cases: [(String, [String: Any])] = [
       (
         "a=1,2&a[]=x",
-        ["0": ["1", "x"], "1": "2"]
+        ["0": ["0": "1", "1": "x"], "1": "2"]
       ),
       (
         "a[]=x&a=1,2",
-        ["0": ["x", "1"], "1": "2"]
+        ["0": ["0": "x", "1": "1"], "1": "2"]
       ),
       (
         "a=x&a=x&a[]=x",
-        ["0": ["x", "x"], "1": "x"]
+        ["0": ["0": "x", "1": "x"], "1": "x"]
       ),
     ]
 

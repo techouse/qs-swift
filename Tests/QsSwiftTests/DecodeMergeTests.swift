@@ -70,19 +70,20 @@ struct DecodeMergeTests {
     #expect(leaf["right"] as? String == "2")
   }
 
-  @Test("decode - a scalar appended to an overflowed list continues after its highest index")
+  @Test("decode - an overflowed list seeds its next index from the keys the target already holds")
   func overflowAppendFollowsHighestIndex() throws {
-    // Node qs 6.16.0 gives {"a": {"0": "v5", "1": "v7", "2": "v9"}}: the comma-free
-    // duplicates overflow at listLimit 1, their highest index (1) wins over the earlier
-    // "a[2]", and "[a]x" (stored as "a") is appended at index 2.
+    // The comma-free duplicates overflow at listLimit 1 ({0: v5, 1: v7}) and merge into the
+    // earlier "a[2]" map; qs 6.17.1 continues after index 2, so "[a]x" (stored as "a") lands
+    // at 3 and v1 survives. (qs 6.16.0 reused index 2 and dropped v1.)
     let decoded = try Qs.decode(
       "a[2]=v1&a=v5&a=v7&[a]x=v9",
       options: .init(listLimit: 1, parseLists: false)
     )
     let a = try #require(decoded["a"] as? [String: Any])
-    #expect(a.count == 3)
+    #expect(a.count == 4)
     #expect(a["0"] as? String == "v5")
     #expect(a["1"] as? String == "v7")
-    #expect(a["2"] as? String == "v9")
+    #expect(a["2"] as? String == "v1")
+    #expect(a["3"] as? String == "v9")
   }
 }

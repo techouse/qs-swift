@@ -119,6 +119,15 @@ internal final class DecodeMap {
 
   var isOverflow: Bool { overflowMaxIndex != nil }
 
+  /// `qs`'s `maxNumericIndex(obj, min)`: the highest numeric key held, but at least `minimum`.
+  func maxNumericIndex(atLeast minimum: Int) -> Int {
+    var result = minimum
+    for key in entries.keys {
+      if let index = DecodeKeys.numericIndex(key), index > result { result = index }
+    }
+    return result
+  }
+
   var count: Int { entries.count }
 
   @inline(__always)
