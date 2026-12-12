@@ -89,4 +89,23 @@ struct DecodeKeySplitTests {
     #expect(deepEqual(try Qs.decode("a=1&skip=x,y&b=2", options: options), ["a": "1", "b": "2"]))
     #expect(deepEqual(try Qs.decode("a=1,2&skip&b=2", options: options), ["a": ["0": "1", "1": "2"], "b": "2"]))
   }
+
+  // MARK: - historical: a dot before a bracket stays in the parent key
+
+  @Test("with allowDots, a dot before a bracket is part of the parent key")
+  func dotBeforeBracket() throws {
+    let dots = DecodeOptions(allowDots: true)
+    #expect(deepEqual(try Qs.decode("a.[b]=x", options: dots), ["a.": ["b": "x"]]))
+    #expect(deepEqual(try Qs.decode("a.[b].c=x", options: dots), ["a.": ["b": ["c": "x"]]]))
+    #expect(deepEqual(try Qs.decode("a.[]=x", options: dots), ["a.": ["x"]]))
+    #expect(deepEqual(try Qs.decode("a.%5Bb%5D=x", options: dots), ["a.": ["b": "x"]]))
+    #expect(deepEqual(try Qs.decode("a.[b=x", options: dots), ["a.": ["[b": "x"]]))
+    #expect(deepEqual(try Qs.decode("a.[b]=x", options: dots.copy(depth: 0)), ["a.[b]": "x"]))
+    #expect(
+      deepEqual(try Qs.decode("a.[b]=x", options: .init(decodeDotInKeys: true)), ["a.": ["b": "x"]])
+    )
+    // Unchanged: a dot after a closing bracket, and "a..b".
+    #expect(deepEqual(try Qs.decode("a[b].[c]=x", options: dots), ["a": ["b": ["c": "x"]]]))
+    #expect(deepEqual(try Qs.decode("a..b=x", options: dots), ["a.": ["b": "x"]]))
+  }
 }

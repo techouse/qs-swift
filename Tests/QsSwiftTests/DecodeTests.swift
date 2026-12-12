@@ -4964,7 +4964,9 @@ struct EncodedDotKeyBehaviorTests {
   func parity_topLevel_encodedDot_then_bracket() throws {
     let opt = DecodeOptions(allowDots: true, decodeDotInKeys: true)
     let r = try Qs.decode("a%2E[b]=x", options: opt)
-    #expect(((r["a"] as? [String: Any])?["b"] as? String) == "x")
+    // A dot before a bracket stays in the parent key, as in qs: {"a.": {"b": "x"}}.
+    #expect(((r["a."] as? [String: Any])?["b"] as? String) == "x")
+    #expect(r["a"] == nil)
   }
 
   @Test("top-level lowercase encoded dot splits when allowDots=true (decodeDotInKeys=false)")
