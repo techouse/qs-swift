@@ -643,7 +643,8 @@ extension QsSwift.Encoder {
       guard let idx = key as? Int, idx >= 0, idx < seqList.count else {
         return (nil, true)
       }
-      return (seqList[idx], false)
+      // An `[Any?]` cast to `[Any]` boxes `nil`; unbox it so it is null, not the text "nil".
+      return (unwrapOptional(seqList[idx]), false)
     }
 
     switch object {
@@ -654,7 +655,8 @@ extension QsSwift.Encoder {
       guard let raw = od[keyString] else {
         return (nil, true)
       }
-      return (unwrapOptional(raw) ?? raw, false)
+      // A `[String: Any?]` cast to `[String: Any]` boxes `nil`; unbox it to null.
+      return (unwrapOptional(raw), false)
 
     case let dict as [String: Any]:
       guard let keyString = key as? String else {
@@ -663,7 +665,7 @@ extension QsSwift.Encoder {
       guard let raw = dict[keyString] else {
         return (nil, true)
       }
-      return (unwrapOptional(raw) ?? raw, false)
+      return (unwrapOptional(raw), false)
 
     case let nd as NSDictionary:
       let value = nd[key]

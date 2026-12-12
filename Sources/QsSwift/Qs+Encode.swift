@@ -175,7 +175,8 @@ extension Qs {
         guard let key = anyKey as? String else { continue }
 
         let containsKey = obj.keys.contains(key)
-        let value = obj[key]  // may be nil if absent
+        // nil if absent; a `nil` from `[String: Any?]` input is boxed in `Any`, so unbox it to null.
+        let value = obj[key].flatMap { Utils.eraseOptionalLike($0) }
 
         // Optionally skip nulls
         if options.skipNulls {

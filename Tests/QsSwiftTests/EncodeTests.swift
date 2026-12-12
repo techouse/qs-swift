@@ -820,7 +820,8 @@ struct EncodeTests {
       strictNullHandling: true
     )
     let out = try Qs.encode(payload, options: opts)
-    #expect(out == "enc(a)=")
+    // `nil` is null, like `NSNull`: only the encoded key is written (qs: `enc(a)`).
+    #expect(out == "enc(a)")
   }
 
   // MARK: encodeValuesOnly: one item vs multiple items

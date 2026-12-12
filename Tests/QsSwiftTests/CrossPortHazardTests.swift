@@ -195,3 +195,31 @@ struct CrossPortHazardTests {
     #expect(mergedTwice["b"] as? [String] == ["c", "c"])
   }
 }
+
+/// `nil` values in `[String: Any?]` / `[Any?]` input are null at every depth, never the text "nil".
+struct EncodeOptionalNilTests {
+  private let input: [String: Any?] = [
+    "a": ["b": nil, "c": "d"] as [String: Any?],
+    "l": [nil, "x"] as [Any?],
+    "n": nil,
+  ]
+  private let sorted = EncodeOptions(sort: { lhs, rhs in "\(lhs ?? "")" < "\(rhs ?? "")" ? -1 : 1 })
+
+  @Test("nil is an empty value by default")
+  func nilIsEmpty() throws {
+    #expect(try Qs.encode(input, options: sorted) == "a%5Bb%5D=&a%5Bc%5D=d&l%5B0%5D=&l%5B1%5D=x&n=")
+  }
+
+  @Test("nil is skipped with skipNulls")
+  func nilIsSkipped() throws {
+    #expect(try Qs.encode(input, options: sorted.copy(skipNulls: true)) == "a%5Bc%5D=d&l%5B1%5D=x")
+  }
+
+  @Test("nil writes only the key with strictNullHandling")
+  func nilIsKeyOnly() throws {
+    #expect(
+      try Qs.encode(input, options: sorted.copy(strictNullHandling: true))
+        == "a%5Bb%5D&a%5Bc%5D=d&l%5B0%5D&l%5B1%5D=x&n"
+    )
+  }
+}
