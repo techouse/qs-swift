@@ -290,7 +290,7 @@
       #expect(a?["1"] as? String == "X:c")
     }
 
-    @Test("objc-decode: iso entities keep the comma list before soft overflow (qs 6.17.1)")
+    @Test("objc-decode: iso entities keep the comma list, flattened on soft overflow (qs 6.17.2)")
     func commaLimitNonThrowFallbackIsoEntitiesPerElement() throws {
       let r = decode("a=x&a=%26%239786%3B,%26%239787%3B") { o in
         o.comma = true
@@ -300,10 +300,10 @@
         o.interpretNumericEntities = true
       }
       let a = r["a"] as? NSDictionary
+      #expect(a?.count == 3)
       #expect(a?["0"] as? String == "x")
-      let group = a?["1"] as? NSDictionary
-      #expect(group?["0"] as? String == "☺")
-      #expect(group?["1"] as? String == "☻")
+      #expect(a?["1"] as? String == "☺")
+      #expect(a?["2"] as? String == "☻")
     }
 
     // MARK: - Dot / decodeDotInKeys combinations (subset)

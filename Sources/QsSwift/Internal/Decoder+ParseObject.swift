@@ -66,6 +66,12 @@ extension QsSwift.Decoder {
         options: options,
         currentListLength: currentListLength
       )
+    // A comma split of object input past `listLimit` overflows like any other list (qs 6.17.2).
+    if !valuesParsed, value is String, let list = leaf as? DecodeList,
+      list.length > options.listLimit
+    {
+      leaf = try DecodeMerge.combine(DecodeList(), list, options: options)
+    }
 
     // Walk backwards from leaf to root
     for index in stride(from: chain.count - 1, through: 0, by: -1) {
@@ -75,7 +81,10 @@ extension QsSwift.Decoder {
       if root == "[]" && options.parseLists {
         if let overflow = leaf as? DecodeMap, overflow.isOverflow {
           obj = overflow
-        } else if options.allowEmptyLists && (leaf as? String) == "" {
+        } else if options.allowEmptyLists,
+          (leaf as? String) == "" || (options.strictNullHandling && leaf is NSNull)
+        {
+          // `a[]` with no value is an empty list, also when strictNullHandling makes it null.
           obj = DecodeList()
         } else {
           obj = try DecodeMerge.combine(DecodeList(), leaf, options: options)

@@ -474,15 +474,15 @@ struct DecodeTests {
     #expect(overflow["3"] as? [String] == ["4", "5"])
   }
 
-  @Test("comma overflow appended after a duplicate remains nested")
-  func testComma_ListLimit_NonThrowingDuplicateKeyKeepsOverflowNested() throws {
+  @Test("comma overflow appended after a duplicate is flattened (qs 6.17.2)")
+  func testComma_ListLimit_NonThrowingDuplicateKeyFlattensOverflow() throws {
     let opts = DecodeOptions(listLimit: 1, comma: true, throwOnLimitExceeded: false)
     let r = try Qs.decode("a=x&a=b,c", options: opts)
     let a = asDictString(r["a"])
+    #expect(a?.count == 3)
     #expect((a?["0"] as? String) == "x")
-    let nested = asDictString(a?["1"])
-    #expect((nested?["0"] as? String) == "b")
-    #expect((nested?["1"] as? String) == "c")
+    #expect((a?["1"] as? String) == "b")
+    #expect((a?["2"] as? String) == "c")
   }
 
   @Test("comma overflow fallback still percent-decodes split elements")
@@ -610,23 +610,16 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.15.3: sparse scalar merges count numeric positions before compaction")
-  func qs6153_sparseScalarMergeCountsPositions() throws {
+  @Test("qs 6.17.2: sparse elements after a scalar count present elements (#649)")
+  func qs6172_sparseScalarMergeCountsElements() throws {
+    // qs 6.15.3 counted the holes of `a[2]` and overflowed; qs 6.17.2 counts two elements.
     let query = "a=x&a[2]=y"
 
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
-        query,
-        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true)
-      )
-    }
+    let strict = try Qs.decode(query, options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true))
+    #expect(asStrings(strict["a"]) == ["x", "y"])
 
     let soft = try Qs.decode(query, options: DecodeOptions(listLimit: 3))
-    let overflow = asDictString(soft["a"])
-    #expect(overflow?["0"] as? String == "x")
-    #expect(overflow?["3"] as? String == "y")
-    #expect(overflow?["1"] == nil)
-    #expect(overflow?["2"] == nil)
+    #expect(asStrings(soft["a"]) == ["x", "y"])
 
     let withinLimit = try Qs.decode(
       query,
@@ -639,7 +632,8 @@ struct DecodeTests {
   func qs6153_thresholdIndexOverflowMetadata() throws {
     let cases: [(String, Int, [String: String])] = [
       ("a[1]=x&a=y", 1, ["1": "x", "2": "y"]),
-      ("a=x&a[1]=y", 1, ["0": "x", "2": "y"]),
+      // qs 6.17.2: an index past listLimit keeps its key when a scalar comes first
+      ("a=x&a[1]=y", 1, ["0": "x", "1": "y"]),
       ("a[1]=x&a[]=y", 1, ["0": "y", "1": "x"]),
       ("a[0]=x&a=y", -1, ["0": "x", "1": "y"]),
       ("a=x&a[0]=y", -1, ["0": "x", "1": "y"]),
@@ -691,22 +685,22 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.17.1: overflow values merge with bracket assignments by index")
-  func qs6171_overflowValuesMergeWithBracketAssignments() throws {
-    // Two scalars colliding at one index form a pair, which qs 6.17.1 limits like any list:
-    // at listLimit 1 it overflows too (qs 6.15.3 kept ["1", "x"]).
+  @Test("qs 6.17.2: list values merged into an overflowed list are appended")
+  func qs6172_overflowValuesMergeWithBracketAssignments() throws {
+    // An overflow map stands for a list past listLimit, so a list merged into it appends after
+    // the highest index instead of merging into index 0 (qs 6.17.2, #670).
     let cases: [(String, [String: Any])] = [
       (
         "a=1,2&a[]=x",
-        ["0": ["0": "1", "1": "x"], "1": "2"]
+        ["0": "1", "1": "2", "2": "x"]
       ),
       (
         "a[]=x&a=1,2",
-        ["0": ["0": "x", "1": "1"], "1": "2"]
+        ["0": "x", "1": "1", "2": "2"]
       ),
       (
         "a=x&a=x&a[]=x",
-        ["0": ["0": "x", "1": "x"], "1": "x"]
+        ["0": "x", "1": "x", "2": "x"]
       ),
     ]
 
@@ -727,7 +721,7 @@ struct DecodeTests {
     #expect(
       NSDictionary(dictionary: sparseValue)
         .isEqual(
-          to: ["0": ["1", "x"], "1": "2", "2": "z"]
+          to: ["0": "1", "1": "2", "2": "z", "3": "x"]
         )
     )
   }
@@ -837,17 +831,22 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.15.3: falsy scalar merges do not grow lists")
-  func qs6153_falsyScalarMergeDoesNotGrowList() throws {
-    let decoded = try Qs.decode(
-      "a[0]=x&a=",
-      options: DecodeOptions(listLimit: 1, throwOnLimitExceeded: true)
-    )
-    #expect(asStrings(decoded["a"]) == ["x"])
+  @Test("qs 6.17.2: falsy scalar merges grow lists like any value (#651)")
+  func qs6172_falsyScalarMergeGrowsList() throws {
+    // qs 6.15.3 dropped the empty value; qs 6.17.2 merges it, so it counts toward the limit.
+    #expect(throws: DecodeError.listLimitExceeded(limit: 1)) {
+      _ = try Qs.decode("a[0]=x&a=", options: DecodeOptions(listLimit: 1, throwOnLimitExceeded: true))
+    }
+    let soft = try Qs.decode("a[0]=x&a=", options: DecodeOptions(listLimit: 1))
+    let overflow = try #require(asDictString(soft["a"]))
+    #expect(overflow.count == 2)
+    #expect(overflow["0"] as? String == "x")
+    #expect(overflow["1"] as? String == "")
+    #expect(asStrings(try Qs.decode("a[0]=x&a=")["a"]) == ["x", ""])
   }
 
-  @Test("qs 6.17.1: numeric entities keep the comma list, which overflows on its own")
-  func qs6171_numericEntitiesKeepCommaListBeforeSoftOverflow() throws {
+  @Test("qs 6.17.2: numeric entities keep the comma list, which is flattened on overflow")
+  func qs6172_numericEntitiesKeepCommaListBeforeSoftOverflow() throws {
     let decoded = try Qs.decode(
       "a=x&a=%26%239786%3B,%26%239787%3B",
       options: DecodeOptions(
@@ -858,10 +857,11 @@ struct DecodeTests {
       )
     )
     let overflow = try #require(asDictString(decoded["a"]))
+    // qs 6.17.1 nested the overflowed group; qs 6.17.2 flattens it after the existing value.
+    #expect(overflow.count == 3)
     #expect(overflow["0"] as? String == "x")
-    let group = try #require(asDictString(overflow["1"]))
-    #expect(group["0"] as? String == "☺")
-    #expect(group["1"] as? String == "☻")
+    #expect(overflow["1"] as? String == "☺")
+    #expect(overflow["2"] as? String == "☻")
   }
 
   @Test("qs 6.16: bracketed comma groups enforce inner and outer boundaries")
@@ -3094,13 +3094,21 @@ struct Qs6152DecodeParityTests {
     #expect(legacyA?["d"] as? Bool == true)
   }
 
-  @Test("empty scalar object conflicts are ignored")
-  func emptyScalarObjectConflictsAreIgnored() throws {
+  @Test("qs 6.17.2: an empty or null scalar colliding with an object is kept (#651)")
+  func emptyScalarObjectConflictsAreKept() throws {
+    // qs 6.17.2 merges falsy values instead of dropping them, so the strictMerge conflict
+    // keeps both sides (earlier versions ignored the empty value).
     let empty = try Qs.decode("a[b]=c&a=")
-    #expect((empty["a"] as? [String: Any])?["b"] as? String == "c")
+    let emptyList = try #require(empty["a"] as? [Any])
+    #expect(emptyList.count == 2)
+    #expect((emptyList.first as? [String: Any])?["b"] as? String == "c")
+    #expect(emptyList.last as? String == "")
 
     let strictNull = try Qs.decode("a[b]=c&a", options: .init(strictNullHandling: true))
-    #expect((strictNull["a"] as? [String: Any])?["b"] as? String == "c")
+    let nullList = try #require(strictNull["a"] as? [Any])
+    #expect(nullList.count == 2)
+    #expect((nullList.first as? [String: Any])?["b"] as? String == "c")
+    #expect(nullList.last is NSNull)
   }
 
   @Test("allowDots is normalized before depth zero")

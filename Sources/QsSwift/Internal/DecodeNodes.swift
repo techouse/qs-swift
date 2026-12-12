@@ -109,6 +109,9 @@ internal final class DecodeMap {
   private var indexKeyCount: Int = 0
   /// Highest numeric index when this map is an overflowed list; `nil` otherwise.
   var overflowMaxIndex: Int?
+  /// Set on an overflowed map that holds a named key, or that went through a key-by-key merge:
+  /// it is a map past `listLimit`, no longer a stand-in for a list (qs 6.17.2).
+  var isNamedOverflow = false
   /// Highest numeric index when this map came from a `strictMerge` conflict pair; `nil`
   /// otherwise. A further conflict at the same path is appended after it.
   var conflictMaxIndex: Int?
@@ -219,6 +222,36 @@ internal enum DecodeValue {
   @inline(__always)
   static func isContainer(_ value: Any) -> Bool {
     value is DecodeList || value is DecodeMap
+  }
+
+  /// A JavaScript primitive: a string, number, boolean, `null` or `undefined`.
+  static func isPrimitive(_ value: Any) -> Bool {
+    switch value {
+    case is Undefined, is NSNull, is String, is Substring, is Character, is NSString, is Bool,
+      is NSNumber, is any BinaryInteger, is any BinaryFloatingPoint:
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// JavaScript `value && typeof value === 'object'`: a decode container or an opaque value.
+  @inline(__always)
+  static func isObjectLike(_ value: Any) -> Bool {
+    isContainer(value) || !isPrimitive(value)
+  }
+
+  /// A value `qs` neither merges into nor reads keys from, although it is an object: a `Date`,
+  /// `Data`, `URL` or any other non-primitive that is not a decode container (qs 6.17.2).
+  @inline(__always)
+  static func isOpaque(_ value: Any) -> Bool {
+    !isContainer(value) && !isPrimitive(value)
+  }
+
+  /// Whether `value` came from a `strictMerge` conflict.
+  @inline(__always)
+  static func isConflict(_ value: Any) -> Bool {
+    (value as? DecodeMap)?.conflictMaxIndex != nil || (value as? DecodeList)?.conflictMaxIndex != nil
   }
 
   /// JavaScript falsiness for values that reach `merge` (`undefined`, `null`, `''`, `false`,

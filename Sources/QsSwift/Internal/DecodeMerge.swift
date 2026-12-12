@@ -36,14 +36,15 @@ internal enum DecodeMerge {
   }
 
   /// The outcome of the non-recursive part of one merge step.
-  fileprivate enum Step {
+  enum Step {
     case done(Any)
     case descend(Frame)
   }
 
   // swiftlint:disable:next cyclomatic_complexity function_body_length
-  fileprivate static func begin(_ target: Any, _ source: Any, options: DecodeOptions) throws -> Step {
-    if DecodeValue.isFalsy(source) {
+  static func begin(_ target: Any, _ source: Any, options: DecodeOptions) throws -> Step {
+    // `null`, like `''`, `0` and `false`, is a value to merge; only `undefined` is no value.
+    if source is Undefined {
       return .done(target)
     }
 
@@ -83,8 +84,13 @@ internal enum DecodeMerge {
           (conflict as? DecodeList)?.conflictMaxIndex = 1
           return .done(conflict)
         }
-        let key = String(describing: source)
-        if !key.isEmpty { map.set(true, for: key) }
+        if DecodeValue.isOpaque(source) {
+          return .done(try limitedPair(map, source, options: options))
+        }
+        if !(source is NSNull) {
+          let key = source as? String ?? JsNumber.describe(source)
+          if !key.isEmpty { map.set(true, for: key) }
+        }
         return .done(map)
       }
 
@@ -93,18 +99,21 @@ internal enum DecodeMerge {
 
     if !DecodeValue.isContainer(target) {
       if let overflow = source as? DecodeMap, let sourceMax = overflow.overflowMaxIndex {
+        // The target goes at 0. A source that already holds 0 is an appended list and shifts
+        // by one; one without 0 (`a[20]` past `listLimit`) keeps its indices (qs 6.17.2).
+        let shift = overflow.has("0")
         let result = DecodeMap(minimumCapacity: overflow.count + 1)
         result.set(target, at: 0)
         for key in overflow.orderedKeys {
           // swiftlint:disable:next force_unwrapping
           let value = overflow[key]!
           if let index = DecodeKeys.numericIndex(key) {
-            result.set(value, at: nextIndex(after: index))
+            result.set(value, at: shift ? nextIndex(after: index) : index)
           } else {
             result.set(value, for: key)
           }
         }
-        result.overflowMaxIndex = nextIndex(after: sourceMax)
+        result.overflowMaxIndex = shift ? nextIndex(after: sourceMax) : sourceMax
         return .done(result)
       }
 
@@ -114,11 +123,19 @@ internal enum DecodeMerge {
       } else {
         combined.append(source)
       }
-      if combined.length > options.listLimit {
+      if combined.count > options.listLimit {
         if options.throwOnLimitExceeded { throw limitError(options) }
         return .done(overflowObject(combined))
       }
+      if options.strictMerge, !(source is DecodeList) {
+        // A conflict that starts with the scalar also appends later conflicts (qs 6.17.2).
+        combined.conflictMaxIndex = combined.length - 1
+      }
       return .done(combined)
+    }
+
+    if let overflowTarget = arrayLikeOverflowTarget(target, source) {
+      return .descend(OverflowMergeFrame(target: overflowTarget, source: source))
     }
 
     if let targetList = target as? DecodeList, let sourceList = source as? DecodeList {
@@ -140,6 +157,24 @@ internal enum DecodeMerge {
     return .descend(MapMergeFrame(accumulator: accumulator, source: source))
   }
 
+  /// `qs`'s `arrayLikeOverflowTarget`: when a list, or an overflow map standing for one, merges
+  /// into another, it merges as a list. Returns the overflow map to merge into (converting a
+  /// list target), or `nil` when the pair is not two list-likes (qs 6.17.2).
+  private static func arrayLikeOverflowTarget(_ target: Any, _ source: Any) -> DecodeMap? {
+    if !(source is DecodeList) {
+      guard (source as? DecodeMap)?.isOverflow == true, !DecodeValue.isConflict(target) else {
+        return nil
+      }
+      if let list = target as? DecodeList {
+        let map = arrayToObject(list)
+        map.overflowMaxIndex = list.length - 1
+        return map
+      }
+    }
+    guard let map = target as? DecodeMap, map.isOverflow, !map.isNamedOverflow else { return nil }
+    return map
+  }
+
   // MARK: - combine
 
   /// Concatenates `first` and `second` into a list (spreading lists one level), or appends to
@@ -147,6 +182,9 @@ internal enum DecodeMerge {
   static func combine(_ first: Any, _ second: Any, options: DecodeOptions) throws -> Any {
     if let overflow = first as? DecodeMap, let maxIndex = overflow.overflowMaxIndex {
       if options.throwOnLimitExceeded { throw limitError(options) }
+      if let other = second as? DecodeMap, other.isOverflow {
+        return appendOverflow(other, to: overflow, offset: nextIndex(after: maxIndex))
+      }
       var next = maxIndex
       if let list = second as? DecodeList {
         for index in 0..<list.length {
@@ -159,6 +197,17 @@ internal enum DecodeMerge {
       }
       overflow.overflowMaxIndex = next
       return overflow
+    }
+
+    if let other = second as? DecodeMap, other.isOverflow {
+      // An oversized group appended to an existing value is flattened after it (qs 6.17.2).
+      let head = DecodeList()
+      if let list = first as? DecodeList {
+        head.appendSpreading(list)
+      } else {
+        head.append(first)
+      }
+      return appendOverflow(other, to: arrayToObject(head), offset: head.length)
     }
 
     let result = DecodeList()
@@ -174,6 +223,22 @@ internal enum DecodeMerge {
       return overflowObject(result)
     }
     return result
+  }
+
+  /// `qs`'s `appendOverflow`: the values of an overflow map appended at `offset`, the way
+  /// `concat` spreads a list.
+  private static func appendOverflow(_ source: DecodeMap, to target: DecodeMap, offset: Int) -> DecodeMap {
+    for key in source.orderedKeys {
+      // swiftlint:disable:next force_unwrapping
+      let value = source[key]!
+      if let index = DecodeKeys.numericIndex(key) {
+        target.set(value, at: offset + index)
+      } else {
+        target.set(value, for: key)
+      }
+    }
+    target.overflowMaxIndex = offset + (source.overflowMaxIndex ?? -1)
+    return target
   }
 
   // MARK: - Helpers
@@ -218,178 +283,5 @@ internal enum DecodeMerge {
   @inline(__always)
   static func limitError(_ options: DecodeOptions) -> DecodeError {
     .listLimitExceeded(limit: options.listLimit)
-  }
-}
-
-// MARK: - Merge frames
-
-/// One merge that has to merge child pairs before it can finish.
-private class Frame {
-  /// Continues the merge, consuming `completed` (the result of the child merge this frame was
-  /// waiting for). Pushes a child frame and returns `false` when another child must be merged
-  /// first; returns `true` when every child has been handled.
-  func resume(with completed: inout Any?, stack: inout [Frame], options: DecodeOptions) throws -> Bool {
-    preconditionFailure("abstract")
-  }
-
-  /// The merged value, once `resume` returned `true`.
-  func finish(options: DecodeOptions) throws -> Any {
-    preconditionFailure("abstract")
-  }
-
-  /// Empties the consumed source container. Its values now live in the target, and frames
-  /// finish deepest first, so a deep source path is released one level at a time instead of
-  /// by a recursive chain of deinitializers.
-  func releaseSource() {
-    preconditionFailure("abstract")
-  }
-}
-
-/// Merges a list into a list: a free index takes the value, two containers at the same index
-/// merge, and any other value at a taken index is appended.
-private final class ListMergeFrame: Frame {
-  let target: DecodeList
-  let source: DecodeList
-  var items: [(Int, Any)]
-  var position = 0
-  var pendingIndex: Int?
-
-  init(target: DecodeList, source: DecodeList) {
-    self.target = target
-    self.source = source
-    // swiftlint:disable:next force_unwrapping
-    self.items = source.presentIndices.map { ($0, source[$0]!) }
-  }
-
-  override func releaseSource() {
-    items = []
-    source.removeAll()
-  }
-
-  override func resume(with completed: inout Any?, stack: inout [Frame], options: DecodeOptions) throws -> Bool {
-    if let index = pendingIndex, let merged = completed {
-      target.set(merged, at: index)
-      pendingIndex = nil
-      completed = nil
-    }
-
-    while position < items.count {
-      let (index, item) = items[position]
-      position += 1
-
-      guard let existing = target[index] else {
-        target.set(item, at: index)
-        continue
-      }
-      guard DecodeValue.isContainer(existing), DecodeValue.isContainer(item) else {
-        target.append(item)
-        continue
-      }
-      switch try DecodeMerge.begin(existing, item, options: options) {
-      case .done(let merged):
-        target.set(merged, at: index)
-      case .descend(let child):
-        pendingIndex = index
-        stack.append(child)
-        return false
-      }
-    }
-    return true
-  }
-
-  override func finish(options: DecodeOptions) throws -> Any {
-    if target.count > options.listLimit {
-      if options.throwOnLimitExceeded { throw DecodeMerge.limitError(options) }
-      return DecodeMerge.overflowObject(target)
-    }
-    return target
-  }
-}
-
-/// Merges a map (or a list, by index) into a map key by key, the way `qs` reduces
-/// `Object.keys(source)` into the target.
-private final class MapMergeFrame: Frame {
-  let accumulator: DecodeMap
-  let source: AnyObject
-  var items: [(String, Any)]
-  let sourceOverflowMaxIndex: Int?
-  var position = 0
-  var pendingKey: String?
-
-  init(accumulator: DecodeMap, source: Any) {
-    self.accumulator = accumulator
-    self.source = source as AnyObject
-    if let map = source as? DecodeMap {
-      // swiftlint:disable:next force_unwrapping
-      self.items = map.orderedKeys.map { ($0, map[$0]!) }
-      self.sourceOverflowMaxIndex = map.overflowMaxIndex
-    } else if let list = source as? DecodeList {
-      // swiftlint:disable:next force_unwrapping
-      self.items = list.presentIndices.map { (String($0), list[$0]!) }
-      self.sourceOverflowMaxIndex = nil
-    } else {
-      preconditionFailure("MapMergeFrame: the source must be a DecodeList or a DecodeMap")
-    }
-  }
-
-  override func resume(with completed: inout Any?, stack: inout [Frame], options: DecodeOptions) throws -> Bool {
-    if let key = pendingKey, let merged = completed {
-      accumulator.set(merged, for: key)
-      pendingKey = nil
-      completed = nil
-      didStore(key)
-    }
-
-    while position < items.count {
-      let (key, value) = items[position]
-      position += 1
-
-      if let existing = accumulator[key] {
-        switch try DecodeMerge.begin(existing, value, options: options) {
-        case .done(let merged):
-          accumulator.set(merged, for: key)
-        case .descend(let child):
-          pendingKey = key
-          stack.append(child)
-          return false
-        }
-      } else {
-        accumulator.set(value, for: key)
-      }
-      didStore(key)
-    }
-    return true
-  }
-
-  /// Overflow and conflict bookkeeping after each key, as in `qs`.
-  private func didStore(_ key: String) {
-    if let sourceMax = sourceOverflowMaxIndex, !accumulator.isOverflow {
-      // Continue after the highest index either side holds (qs 6.17.1), so a later value
-      // never overwrites a numeric key the target already had.
-      accumulator.overflowMaxIndex = accumulator.maxNumericIndex(atLeast: sourceMax)
-    }
-    if let current = accumulator.overflowMaxIndex, let index = DecodeKeys.numericIndex(key),
-      index > current
-    {
-      accumulator.overflowMaxIndex = index
-    }
-    if let current = accumulator.conflictMaxIndex, let index = DecodeKeys.numericIndex(key),
-      index > current
-    {
-      accumulator.conflictMaxIndex = index
-    }
-  }
-
-  override func finish(options: DecodeOptions) throws -> Any {
-    accumulator
-  }
-
-  override func releaseSource() {
-    items = []
-    if let map = source as? DecodeMap {
-      map.removeAll()
-    } else if let list = source as? DecodeList {
-      list.removeAll()
-    }
   }
 }
