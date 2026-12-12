@@ -36,4 +36,57 @@ struct DecodeKeySplitTests {
     #expect(deepEqual(try Qs.decode("a=%5Bx]=1"), ["a=": ["x": "1"]]))
     #expect(deepEqual(try Qs.decode("a=b]=c"), ["a=b]": "c"]))
   }
+
+  // MARK: - qs 6.17.2 item 7: a `[]` key with no `=` always combines
+
+  @Test("a bracketed key with no = combines regardless of duplicates")
+  func bracketKeyWithoutEqualsCombines() throws {
+    #expect(deepEqual(try Qs.decode("b[]=1&b[]", options: .init(duplicates: .first)), ["b": ["1", ""]]))
+    #expect(deepEqual(try Qs.decode("b[]=1&b[]", options: .init(duplicates: .last)), ["b": ["1", ""]]))
+    #expect(deepEqual(try Qs.decode("b[]&b[]=1", options: .init(duplicates: .last)), ["b": ["", "1"]]))
+    let firstNull = try Qs.decode(
+      "b[]=1&b[]",
+      options: .init(duplicates: .first, strictNullHandling: true)
+    )
+    let list = try #require(firstNull["b"] as? [Any])
+    #expect(list.count == 2)
+    #expect(list.first as? String == "1")
+    #expect(list.last is NSNull)
+    #expect(deepEqual(try Qs.decode("[]=1&[]", options: .init(duplicates: .first)), ["0": "1", "1": ""]))
+  }
+
+  // MARK: - qs 6.17.2 item 10: the hex case of an escape decoded by decodeDotInKeys
+
+  @Test("the hex case of a decoded key escape does not split a key")
+  func hexCaseOfDecodedEscape() throws {
+    let dots = DecodeOptions(decodeDotInKeys: true)
+    #expect(deepEqual(try Qs.decode("a%252eb=x&a%252Eb=y", options: dots.copy(duplicates: .last)), ["a.b": "y"]))
+    #expect(deepEqual(try Qs.decode("a%252eb=x&a%252Eb=y", options: dots.copy(duplicates: .first)), ["a.b": "x"]))
+    #expect(deepEqual(try Qs.decode("a%252eb&a%252Eb=y", options: dots.copy(duplicates: .last)), ["a.b": "y"]))
+    #expect(
+      deepEqual(
+        try Qs.decode(
+          "a.b%252ec=x&a.b%252Ec=y",
+          options: .init(allowDots: true, decodeDotInKeys: true, duplicates: .last)
+        ),
+        ["a": ["b.c": "y"]]
+      )
+    )
+  }
+
+  // MARK: - qs 6.17.2 item 17: a key the decoder maps to nil drops the whole part
+
+  @Test("a part whose key decodes to nil is skipped, value included")
+  func nilKeySkipsPart() throws {
+    let options = DecodeOptions(
+      decoder: { str, charset, kind in
+        if kind == .key, str == "skip" { return nil }
+        return Utils.decode(str, charset: charset ?? .utf8)
+      },
+      listLimit: -1,
+      comma: true
+    )
+    #expect(deepEqual(try Qs.decode("a=1&skip=x,y&b=2", options: options), ["a": "1", "b": "2"]))
+    #expect(deepEqual(try Qs.decode("a=1,2&skip&b=2", options: options), ["a": ["0": "1", "1": "2"], "b": "2"]))
+  }
 }

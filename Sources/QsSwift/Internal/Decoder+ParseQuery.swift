@@ -108,10 +108,11 @@ extension QsSwift.Decoder {
       // Also note: we *only* normalize %5B/%5D within the **key slice** after we find
       // `pos`, so scanning for "]=" here does not interact with percent-decoding.
       let pos = splitPosition(in: part)
-      let hadBracketedEmpty =
-        pos == -1
-        ? false
-        : hasBracketedEmptySuffix(part, splitOffset: pos)
+      // `[]` belongs to the key, which is the whole part when there is no `=` (qs 6.17.2).
+      let hadBracketedEmpty = hasBracketedEmptySuffix(
+        part,
+        splitOffset: pos == -1 ? part.count : pos
+      )
 
       let key: String
       var value: Any
@@ -120,7 +121,7 @@ extension QsSwift.Decoder {
         guard let decodedKey = decodeQueryKey(part, options: options, charset: charset) else {
           continue
         }
-        key = decodedKey
+        key = canonicalDotEscapes(decodedKey, options: options)
         value = options.strictNullHandling ? NSNull() : ""
       } else {
         let keyRaw = String(part.prefix(pos))
@@ -129,7 +130,7 @@ extension QsSwift.Decoder {
         guard let decodedKey = decodeQueryKey(keyRaw, options: options, charset: charset) else {
           continue
         }
-        key = decodedKey
+        key = canonicalDotEscapes(decodedKey, options: options)
 
         // The list this value would grow, for limit checks: only an existing list that the
         // value is combined with counts, not one that `duplicates` keeps or replaces.
@@ -211,6 +212,14 @@ extension QsSwift.Decoder {
   @inline(__always)
   private static func interpretedEntities(_ value: Any) -> String {
     Utils.interpretNumericEntities(value as? String ?? String(describing: value))
+  }
+
+  /// With `decodeDotInKeys`, `%2e` and `%2E` decode to the same `.` later, so give each one a
+  /// single spelling here, where `duplicates` compares keys (qs 6.17.2).
+  @inline(__always)
+  private static func canonicalDotEscapes(_ key: String, options: DecodeOptions) -> String {
+    guard options.getDecodeDotInKeys, key.contains("%2e") else { return key }
+    return key.replacingOccurrences(of: "%2e", with: "%2E")
   }
 
   @inline(__always)
