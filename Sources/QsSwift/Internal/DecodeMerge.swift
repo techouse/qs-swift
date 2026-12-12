@@ -49,7 +49,9 @@ internal enum DecodeMerge {
 
     if !DecodeValue.isContainer(source) {
       if let list = target as? DecodeList {
-        if list.length >= options.listLimit {
+        // Count present elements, not holes: a parsed list stays sparse until it is
+        // finalized, so `a[19]=x` leaves one element, not twenty (qs 6.17.1).
+        if list.count >= options.listLimit {
           if options.throwOnLimitExceeded { throw limitError(options) }
           let overflow = arrayToObject(list)
           overflow.set(source, at: list.length)
@@ -270,7 +272,7 @@ private final class ListMergeFrame: Frame {
   }
 
   override func finish(options: DecodeOptions) throws -> Any {
-    if target.length > options.listLimit {
+    if target.count > options.listLimit {
       if options.throwOnLimitExceeded { throw DecodeMerge.limitError(options) }
       return DecodeMerge.overflowObject(target)
     }

@@ -771,44 +771,34 @@ struct DecodeTests {
     #expect(inner["4"] as? String == "3")
   }
 
-  @Test("qs 6.15.3: sparse array collisions append before enforcing listLimit")
-  func qs6153_sparseArrayCollisionsAppendBeforeLimitEnforcement() throws {
+  @Test("qs 6.17.1: sparse array collisions count present elements against listLimit")
+  func qs6171_sparseArrayCollisionsCountPresentElements() throws {
+    // qs 6.15.3 counted the holes of the sparse list too and overflowed; qs 6.17.1 counts
+    // the three present elements, which fit a limit of 3.
     let query = "a[2]=1,2&a[]=1,2&a[0]=y"
-
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
+    for throwing in [false, true] {
+      let decoded = try Qs.decode(
         query,
-        options: DecodeOptions(listLimit: 3, comma: true, throwOnLimitExceeded: true)
+        options: DecodeOptions(listLimit: 3, comma: true, throwOnLimitExceeded: throwing)
       )
+      let list = try #require(decoded["a"] as? [Any])
+      try #require(list.count == 3)
+      #expect(list[0] as? [String] == ["1", "2"])
+      #expect(list[1] as? [String] == ["1", "2"])
+      #expect(list[2] as? String == "y")
     }
-
-    let decoded = try Qs.decode(
-      query,
-      options: DecodeOptions(listLimit: 3, comma: true)
-    )
-    let overflow = try #require(asDictString(decoded["a"]))
-    #expect((overflow["0"] as? [String]) == ["1", "2"])
-    #expect((overflow["2"] as? [String]) == ["1", "2"])
-    #expect(overflow["3"] as? String == "y")
   }
 
-  @Test("qs 6.15.3: sparse positions survive until cumulative limit enforcement")
-  func qs6153_sparsePositionsSurviveUntilCumulativeLimitEnforcement() throws {
+  @Test("qs 6.17.1: sparse positions do not count toward listLimit")
+  func qs6171_sparsePositionsDoNotCountTowardLimit() throws {
     let query = "a=x&a[1]&a[]=y"
-
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
+    for throwing in [false, true] {
+      let decoded = try Qs.decode(
         query,
-        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true)
+        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: throwing)
       )
+      #expect(asStrings(decoded["a"]) == ["x", "", "y"])
     }
-
-    let decoded = try Qs.decode(query, options: DecodeOptions(listLimit: 3))
-    let overflow = try #require(asDictString(decoded["a"]))
-    #expect(overflow["0"] as? String == "x")
-    #expect(overflow["1"] == nil)
-    #expect(overflow["2"] as? String == "")
-    #expect(overflow["3"] as? String == "y")
   }
 
   @Test("qs 6.15.3: numeric string and integer keys collide when lists are disabled")
