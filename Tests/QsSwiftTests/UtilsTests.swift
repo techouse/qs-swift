@@ -1490,10 +1490,11 @@ struct UtilsTests {
     #expect(Utils.interpretNumericEntities("&#+;") == "&#+;")
   }
 
-  @Test("Utils.interpretNumericEntities - out-of-range code points remain unchanged")
-  func testInterpretNumericEntitiesOutOfRangeUnchanged() async throws {
-    // Max valid is 0x10FFFF (1114111). One above should be left as literal.
-    #expect(Utils.interpretNumericEntities("&#1114112;") == "&#1114112;")
+  @Test("Utils.interpretNumericEntities - out-of-range code points decode to U+FFFD (qs 6.17.2)")
+  func testInterpretNumericEntitiesOutOfRangeReplaced() async throws {
+    // Max valid is 0x10FFFF (1114111). One above is not a code point, so it becomes U+FFFD,
+    // as in Node qs 6.17.2 and HTML (it was kept literal before).
+    #expect(Utils.interpretNumericEntities("&#1114112;") == "\u{FFFD}")
   }
 
   @Test("Utils.interpretNumericEntities - hex form basic cases (lower/upper X and hex digits)")
@@ -1517,13 +1518,13 @@ struct UtilsTests {
     #expect(Utils.interpretNumericEntities("&#xD83D;&#xDE00;") == "😀")
   }
 
-  @Test("Utils.interpretNumericEntities - hex boundaries and invalid remain literal")
+  @Test("Utils.interpretNumericEntities - hex boundaries; invalid syntax stays literal")
   func testInterpretNumericEntitiesHexBoundariesAndInvalid() async throws {
     // Highest valid scalar decodes
     let maxScalar = String(UnicodeScalar(0x10FFFF)!)
     #expect(Utils.interpretNumericEntities("&#x10FFFF;") == maxScalar)
-    // One past max remains literal
-    #expect(Utils.interpretNumericEntities("&#x110000;") == "&#x110000;")
+    // One past max is not a code point: U+FFFD (qs 6.17.2)
+    #expect(Utils.interpretNumericEntities("&#x110000;") == "\u{FFFD}")
     // Missing digits and bad hex stay literal
     #expect(Utils.interpretNumericEntities("&#x;") == "&#x;")
     #expect(Utils.interpretNumericEntities("&#xZZ;") == "&#xZZ;")

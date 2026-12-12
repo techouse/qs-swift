@@ -228,7 +228,12 @@ try Qs.decode(
 // ["a": "☺"]
 ```
 
-_Heads-up:_ If you also enable `comma: true`, entity interpretation happens **after** comma processing. When you use list syntax like `a[]=...`, a comma-joined scalar stays a **single** element (e.g. `["1,☺"]`) inside the list, matching the library’s tests and cross-port behavior.
+Decimal and hexadecimal (`&#x263A;`) entities are interpreted. A surrogate pair written as two entities
+(`&#55357;&#56832;`) combines into one character; a lone surrogate half, or a value above U+10FFFF, becomes U+FFFD,
+as in HTML and Node `qs` 6.17.2.
+
+_Heads-up:_ If you also enable `comma: true`, entities are interpreted in each comma-separated value after the split, so
+the list is kept: `a=1,%26%239786%3B` gives `["a": ["1", "☺"]]`, and `a[]=1,%26%239786%3B` gives `["a": [["1", "☺"]]]`.
 
 ### Lists
 

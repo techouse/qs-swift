@@ -93,4 +93,68 @@ struct DecodeNumericEntitiesTests {
       try Qs.decode("a=%26%2355357%3B%26%2356832%3B", options: options)["a"] as? String == "😀"
     )
   }
+
+  // MARK: - qs 6.17.2 (Decision A): lone surrogate halves and values past U+10FFFF
+
+  private var isoEntities: DecodeOptions { .init(charset: .isoLatin1, interpretNumericEntities: true) }
+
+  private func entities(_ query: String) throws -> Any? {
+    try Qs.decode(query, options: isoEntities)["x"]
+  }
+
+  @Test("a numeric entity for a lone surrogate half decodes to U+FFFD")
+  func loneSurrogateHalves() throws {
+    #expect(try entities("x=%26%2355296%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%2356319%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%2356320%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%2357343%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=a%26%2355357%3Bz") as? String == "a\u{FFFD}z")
+    #expect(try entities("x=%26%2356832%3B%26%2355357%3B") as? String == "\u{FFFD}\u{FFFD}")
+    #expect(try entities("x=%26%2356320%3B%26%2356320%3B") as? String == "\u{FFFD}\u{FFFD}")
+    #expect(try entities("x=%26%2356319%3B%26%2356320%3B") as? String == "\u{10FC00}")
+    #expect(try entities("x=%26%2355357%3B%26%2355357%3B%26%2356832%3B") as? String == "\u{FFFD}😀")
+    #expect(try entities("x=%26%2355357%3B%26%2356832%3B%26%2356832%3B") as? String == "😀\u{FFFD}")
+    #expect(try entities("x=%26%2355357%3B%26%2365%3B") as? String == "\u{FFFD}A")
+    #expect(try entities("x=%26%2355357%3B%26%2356832%3B%26%2365%3B") as? String == "😀A")
+    #expect(
+      deepEqual(
+        try Qs.decode("x=%26%2355357%3B,%26%2356832%3B", options: isoEntities.copy(comma: true)),
+        ["x": ["\u{FFFD}", "\u{FFFD}"]]
+      )
+    )
+    #expect(
+      try
+        Qs
+        .decode(
+          "utf8=%26%2310003%3B&x=%26%2355296%3B",
+          options: .init(charsetSentinel: true, interpretNumericEntities: true)
+        )["x"] as? String == "\u{FFFD}"
+    )
+  }
+
+  @Test("numeric entities above U+10FFFF decode to U+FFFD and never wrap")
+  func aboveMaximumCodePoint() throws {
+    #expect(try entities("x=%26%231114112%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%231114172%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%234294967356%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%2399999999999999999999%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%2318446744073709551676%3B") as? String == "\u{FFFD}")
+    #expect(try entities("x=%26%23x110000%3B") as? String == "\u{FFFD}")
+  }
+
+  @Test("a 5,000-digit entity decodes to U+FFFD")
+  func veryLongDigitRun() throws {
+    let digits = String(repeating: "9", count: 5000)
+    #expect(try entities("x=%26%23\(digits)%3B") as? String == "\u{FFFD}")
+    #expect(Utils.interpretNumericEntities("&#" + digits + ";tail") == "\u{FFFD}tail")
+    let zeros = String(repeating: "0", count: 5000) + "65"
+    #expect(Utils.interpretNumericEntities("&#" + zeros + ";") == "A")
+  }
+
+  @Test("only ASCII digits form an entity")
+  func asciiDigitsOnly() {
+    #expect(Utils.interpretNumericEntities("&#\u{0661}\u{0662};") == "&#\u{0661}\u{0662};")
+    #expect(Utils.interpretNumericEntities("&#;&#x;&#65") == "&#;&#x;&#65")
+    #expect(Utils.interpretNumericEntities("&#0;") == "\u{0}")
+  }
 }
