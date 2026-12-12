@@ -165,7 +165,8 @@ let r = try Qs.decode(
 // ["name.obj": ["first": "John", "last": "Doe"]]
 ```
 
-_Note:_ `decodeDotInKeys` implies `allowDots`; you don’t need to set both.
+_Note:_ `decodeDotInKeys` implies `allowDots`; you don’t need to set both. Explicitly combining it with `allowDots: false`
+makes decoding throw `DecodeError.decodeDotInKeysRequiresAllowDots`.
 
 ### Empty lists & duplicates
 

@@ -197,9 +197,6 @@ public struct EncodeOptions: @unchecked Sendable {
     depth: Int = .max,
     sort: Sorter? = nil
   ) {
-    // Validate charset (.utf8 or .isoLatin1)
-    precondition(charset == .utf8 || charset == .isoLatin1, "Invalid charset")
-
     self.encoder = encoder
     self.dateSerializer = dateSerializer
     self.listFormat = listFormat

@@ -142,6 +142,8 @@ extension Qs {
     _ input: Any?,
     options: DecodeOptions = .init()
   ) throws -> [String: Any] {
+    try options.validate()
+
     // Type check (match Kotlin behavior)
     guard
       input == nil

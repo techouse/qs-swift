@@ -42,6 +42,7 @@ extension Qs {
     _ data: Any?,
     options: EncodeOptions = EncodeOptions()
   ) throws -> String {
+    guard options.charset == .utf8 || options.charset == .isoLatin1 else { throw EncodeError.unsupportedCharset }
     guard let data = data else { return "" }
 
     var obj: [String: Any] = [:]

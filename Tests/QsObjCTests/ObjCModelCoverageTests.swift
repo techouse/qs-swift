@@ -129,6 +129,16 @@
       #expect(DecodeErrorCodeObjC.listLimitExceeded.description == "listLimitExceeded")
       #expect(DecodeErrorCodeObjC.depthExceeded.description == "depthExceeded")
       #expect(DecodeErrorCodeObjC.emptyDelimiter.description == "emptyDelimiter")
+      #expect(
+        DecodeErrorCodeObjC.decodeDotInKeysRequiresAllowDots.description == "decodeDotInKeysRequiresAllowDots"
+      )
+      #expect(DecodeErrorCodeObjC.unsupportedCharset.description == "unsupportedCharset")
+      #expect(DecodeErrorCodeObjC(rawValue: 6) == .decodeDotInKeysRequiresAllowDots)
+      #expect(
+        DecodeErrorObjC.kind(from: DecodeError.decodeDotInKeysRequiresAllowDots as NSError)
+          == .decodeDotInKeysRequiresAllowDots
+      )
+      #expect(DecodeErrorObjC.kind(from: DecodeError.unsupportedCharset as NSError) == .unsupportedCharset)
 
       let opts = DecodeOptionsObjC()
         .with {
@@ -146,6 +156,8 @@
     @Test("EncodeErrorCodeObjC description mirrors Swift case")
     func encodeErrorCode_description() {
       #expect(EncodeErrorCodeObjC.cyclicObject.description == "cyclicObject")
+      #expect(EncodeErrorCodeObjC.unsupportedCharset.description == "unsupportedCharset")
+      #expect(EncodeErrorCodeObjC(rawValue: 3) == .unsupportedCharset)
     }
 
     @Test("DelimiterObjC wraps string and regex delimiters")

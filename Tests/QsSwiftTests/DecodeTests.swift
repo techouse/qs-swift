@@ -4674,10 +4674,9 @@ struct DecodeOptionsCustomDecoderParity {
     #expect(r["42"] as? String == "v")
   }
 
-  // Note: The Kotlin test that asserts constructor-time validation throwing for
-  // (allowDots=false, decodeDotInKeys=true) is not portable here because Swift enforces
-  // it via a precondition (crash), not a throwable initializer. We already cover this
-  // invalid combo in other suites by marking such tests disabled.
+  // Note: Kotlin rejects (allowDots=false, decodeDotInKeys=true) when the options are built;
+  // Swift's initializer cannot throw, so decoding with them throws
+  // `DecodeError.decodeDotInKeysRequiresAllowDots` instead (see DecodeOptionsValidationTests).
 }
 
 // MARK: - Encoded dot behavior in keys (%2E / %2e) — comprehensive coverage
@@ -4773,17 +4772,15 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((r["a"] as? [String: Any])?["."] as? String) == "x")
   }
 
-  /// Invalid combination (decodeDotInKeys=true while allowDots=false) is enforced by a precondition
-  /// in DecodeOptions init; cannot be caught here. See dedicated disabled test below.
-  @Test(
-    "allowDots=false, decodeDotInKeys=true is invalid (precondition in initializer)",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  /// Invalid combination (decodeDotInKeys=true while allowDots=false): decoding throws.
+  @Test("allowDots=false, decodeDotInKeys=true is invalid (decoding throws)")
   func parity_invalidCombo_PRECONDITION() throws {
-    _ = try Qs.decode(
-      "a[%2e]=x",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a[%2e]=x",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bare-key (no '='): behavior matches key decoding path")
@@ -4862,16 +4859,14 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((r["a"] as? [String: Any])?["b"] as? String) == "c")
   }
 
-  // NOTE: intentionally disabled — this combination violates a precondition in the initializer
-  @Test(
-    "allowDots=false, decodeDotInKeys=true is invalid",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  @Test("allowDots=false, decodeDotInKeys=true is invalid")
   func parity_invalidCombo() throws {
-    _ = try Qs.decode(
-      "a%2Eb=c",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a%2Eb=c",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bracket segment: maps to '.' when decodeDotInKeys=true (case-insensitive)")
@@ -4946,16 +4941,14 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((a?["b[c]"] as? [String: Any])?["e"] as? String) == "x")
   }
 
-  // NOTE: intentionally disabled — this combination violates a precondition in the initializer
-  @Test(
-    "mixed-case encoded brackets + encoded dot with allowDots=false & decodeDotInKeys=true throws",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  @Test("mixed-case encoded brackets + encoded dot with allowDots=false & decodeDotInKeys=true throws")
   func parity_mixedCase_invalidCombo_throws() throws {
-    _ = try Qs.decode(
-      "a%5Bb%5D%5Bc%5D%2Ed=x",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a%5Bb%5D%5Bc%5D%2Ed=x",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bracket then encoded dot to next segment with allowDots=true")
