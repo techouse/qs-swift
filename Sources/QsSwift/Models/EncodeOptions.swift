@@ -52,6 +52,9 @@ public struct EncodeOptions: @unchecked Sendable {
   /// Note: The encoder is used only when `encode == true`.
   private let encoder: ValueEncoder?
 
+  /// Whether a custom `encoder` was supplied.
+  internal var hasCustomEncoder: Bool { encoder != nil }
+
   /// A custom serializer for `Date` values. If `nil`, an ISO-8601 formatter is used.
   private let dateSerializer: DateSerializer?
 

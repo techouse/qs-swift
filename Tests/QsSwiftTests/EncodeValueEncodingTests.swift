@@ -92,7 +92,7 @@ struct EncodeValueEncodingTests {
     )
     #expect(
       try Qs.encode(["a": ["x" + utf16([0xD800]), "y"]], options: .init(listFormat: .comma))
-        == "a=x%EF%BF%BD%2Cy"
+        == "a=x%EF%BF%BD,y"
     )
     #expect(
       try Qs.encode(

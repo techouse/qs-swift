@@ -372,6 +372,20 @@ try Qs.encode(["a": ["b", "c"]], options: .init(listFormat: .comma, encode: fals
 // "a=b,c"
 ```
 
+With `.comma`, each element is percent-encoded on its own and the elements are joined with a literal `,`, so a comma
+inside an element stays distinguishable from the separator and the list decodes back with `comma: true`:
+
+```swift
+try Qs.encode(["a": ["c,d", "e"]], options: .init(listFormat: .comma))
+// "a=c%2Cd,e"   (earlier releases wrote "a=c%2Cd%2Ce")
+try Qs.decode("a=c%2Cd,e", options: .init(comma: true))
+// ["a": ["c,d", "e"]]
+```
+
+A custom `encoder` is called once per element with the element itself (a number stays a number), and then once for the
+key. A nested list is written as its own elements joined by `,`, so its commas are encoded (`[["x", "y"], "z"]` →
+`x%2Cy,z`). A list holding one `nil`/`NSNull` is a null value; a list holding one empty string is an empty value.
+
 _Note:_ When you select `.comma`, you can set `commaRoundTrip = true` to append `[]` for single‑element lists so they can decode back into arrays. Set `commaCompactNulls = true` to drop `NSNull`/`nil` entries before joining (e.g., `["one", NSNull(), nil, "two"]` → `one,two`). If all entries are `NSNull`/`nil`, the key is omitted; if filtering leaves a single item and `commaRoundTrip = true`, `[]` is preserved.
 
 ### Nested maps and dot notation

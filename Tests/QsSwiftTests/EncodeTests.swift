@@ -93,7 +93,7 @@ struct EncodeTests {
     }
     #expect(
       try Qs.encode(["a": ["x", "y"]], options: EncodeOptions(listFormat: .comma, depth: 1))
-        == "a=x%2Cy"
+        == "a=x,y"
     )
     #expect(
       try Qs.encode(["a": ["x", "y"]], options: EncodeOptions(depth: 1))
@@ -403,7 +403,7 @@ struct EncodeTests {
         commaRoundTrip: nil
       )
     )
-    #expect(result3 == "a=b%2Cc")
+    #expect(result3 == "a=b,c")
   }
 
   @Test("encode - Default DateTime serialization")
@@ -729,14 +729,14 @@ struct EncodeTests {
     // COMMA
     #expect(
       try Qs.encode(["a": ["b", "c", "d"]], options: EncodeOptions(listFormat: .comma))
-        == "a=b%2Cc%2Cd"
+        == "a=b,c,d"
     )
     // COMMA + roundTrip (multiple items: same as above)
     #expect(
       try Qs.encode(
         ["a": ["b", "c", "d"]],
         options: EncodeOptions(listFormat: .comma, commaRoundTrip: true)
-      ) == "a=b%2Cc%2Cd"
+      ) == "a=b,c,d"
     )
     // Default (indices)
     #expect(try Qs.encode(["a": ["b", "c", "d"]]) == "a%5B0%5D=b&a%5B1%5D=c&a%5B2%5D=d")
@@ -943,7 +943,7 @@ struct EncodeTests {
     )
     #expect(
       try Qs.encode(["a": ["c,d", "e"]], options: EncodeOptions(listFormat: .comma))
-        == "a=c%2Cd%2Ce"
+        == "a=c%2Cd,e"
     )
     #expect(
       try Qs.encode(
@@ -959,7 +959,7 @@ struct EncodeTests {
       try Qs.encode(
         ["a": ["c,d", "e"]],
         options: EncodeOptions(listFormat: .comma, commaRoundTrip: true)
-      ) == "a=c%2Cd%2Ce"
+      ) == "a=c%2Cd,e"
     )
   }
 
@@ -1067,7 +1067,7 @@ struct EncodeTests {
         ["a": [",", "", "c,d%"]],
         options: EncodeOptions(listFormat: .comma, encode: true, encodeValuesOnly: false)
       )
-        == "a=%2C%2C%2Cc%2Cd%25"
+        == "a=%2C,,c%2Cd%25"
     )
     #expect(
       try Qs.encode(
@@ -2741,8 +2741,10 @@ struct EncodeTests {
     f.formatOptions = [.withInternetDateTime]
     f.timeZone = TimeZone(secondsFromGMT: 0)
 
-    let joined = "\(f.string(from: a)),\(f.string(from: b))"
-    let expected = "a=\(Utils.encode(joined, charset: .utf8, format: .rfc3986))"
+    // Each date is encoded on its own and joined with a literal `,` (qs 6.17.2).
+    let expected =
+      "a="
+      + [a, b].map { Utils.encode(f.string(from: $0), charset: .utf8, format: .rfc3986) }.joined(separator: ",")
 
     #expect(
       try Qs.encode(["a": [a, b]], options: EncodeOptions(listFormat: .comma)) == expected
@@ -3077,7 +3079,7 @@ struct EncodeTests {
       try Qs.encode(data, options: EncodeOptions(listFormat: .brackets))
         == "a%5B%5D=b&a%5B%5D=c&a%5B%5D=d"
     )
-    #expect(try Qs.encode(data, options: EncodeOptions(listFormat: .comma)) == "a=b%2Cc%2Cd")
+    #expect(try Qs.encode(data, options: EncodeOptions(listFormat: .comma)) == "a=b,c,d")
     #expect(try Qs.encode(data) == "a%5B0%5D=b&a%5B1%5D=c&a%5B2%5D=d")
   }
 
@@ -3188,7 +3190,7 @@ struct EncodeTests {
   @Test("encoding - handle array with multiple items containing commas")
   func testEncoding_HandleArrayMultipleItemsWithCommas() async throws {
     let value: [String: Any] = ["a": ["c,d", "e"]]
-    #expect(try Qs.encode(value, options: EncodeOptions(listFormat: .comma)) == "a=c%2Cd%2Ce")
+    #expect(try Qs.encode(value, options: EncodeOptions(listFormat: .comma)) == "a=c%2Cd,e")
     #expect(
       try Qs.encode(value, options: EncodeOptions(listFormat: .comma, encodeValuesOnly: true))
         == "a=c%2Cd,e"
@@ -3289,7 +3291,7 @@ struct EncodeTests {
         value,
         options: EncodeOptions(listFormat: .comma, encodeValuesOnly: false)
       )
-        == "a=%2C%2C%2Cc%2Cd%25"
+        == "a=%2C,,c%2Cd%25"
     )
     #expect(
       try Qs.encode(
@@ -3700,7 +3702,7 @@ struct EncodeTests {
   func comma_skipNulls_preserves_multi_null_slots() throws {
     let payload: [String: Any] = ["a": [NSNull(), NSNull()]]
     let opts = EncodeOptions(listFormat: .comma, skipNulls: true)
-    #expect(try Qs.encode(payload, options: opts) == "a=%2C")
+    #expect(try Qs.encode(payload, options: opts) == "a=,")
   }
 
   @Test("encode: allowEmptyLists renders foo[] for empty arrays")

@@ -122,7 +122,7 @@ o.encodeDotInKeys = NO;                 // rewrite literal key dots; also enable
 //    QsListFormatBrackets => a[]=1&a[]=2
 //    QsListFormatIndices  => a[0]=1&a[1]=2
 //    QsListFormatRepeatKey=> a=1&a=2
-//    QsListFormatComma    => a=1,2 (see commaRoundTrip)
+//    QsListFormatComma    => a=1,2 (each element encoded, joined by a literal comma; see commaRoundTrip)
 o.listFormat      = QsListFormatIndices;
 o.indices         = @(YES);              // only used when listFormat is nil (deprecated)
 o.allowEmptyLists = NO;

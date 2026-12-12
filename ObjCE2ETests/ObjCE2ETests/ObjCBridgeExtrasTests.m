@@ -277,6 +277,20 @@
   XCTAssertEqualObjects(compact, @"a=one,two");
 }
 
+- (void)test_encode_comma_list_encodes_each_element {
+  QsEncodeOptions* o = [QsEncodeOptions new];
+  o.listFormat = @(QsListFormatComma);
+
+  // Each element is encoded on its own and joined with a literal comma (qs 6.17.2).
+  NSArray* flat = @[ @"c,d", @"e f" ];
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ flat ]) options:o];
+  XCTAssertEqualObjects(got, @"a=c%2Cd,e%20f");
+
+  NSArray* nested = @[ @[ @"x", @"y" ], @"z" ];
+  got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ nested ]) options:o];
+  XCTAssertEqualObjects(got, @"a=x%2Cy,z");
+}
+
 #pragma mark - 10) allowDots vs encodeDotInKeys
 
 - (void)test_allowDots_vs_encodeDotInKeys {

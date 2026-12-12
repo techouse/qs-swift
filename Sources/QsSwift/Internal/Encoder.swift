@@ -178,11 +178,11 @@ internal enum Encoder {
         if let date = obj as? Date {
           obj = config.serializeDate?(date) ?? iso8601().string(from: date)
         } else if config.isCommaListFormat, let iterable = obj as? [Any] {
+          // Dates inside nested lists are serialized too (qs `serializeJoinedDates`).
           obj = iterable.map { element -> Any in
-            if let date = element as? Date {
-              return config.serializeDate?(date) ?? iso8601().string(from: date)
+            CommaList.serializingDates(element) { date in
+              config.serializeDate?(date) ?? iso8601().string(from: date)
             }
-            return element
           }
         }
 
@@ -234,7 +234,12 @@ internal enum Encoder {
         {
           if let enc = config.encoder {
             let keyPart = config.encodeValuesOnly ? materializedPath() : enc(materializedPath(), nil, nil)
-            let valPart = enc(normalizedScalar, nil, nil)
+            let valPart: String
+            if let encoded = config.commaEncodedValue, normalizedScalar as? String == encoded {
+              valPart = encoded
+            } else {
+              valPart = enc(normalizedScalar, nil, nil)
+            }
             finishFrame("\(config.formatter.apply(keyPart))=\(config.formatter.apply(valPart))")
           } else {
             finishFrame(
@@ -274,32 +279,25 @@ internal enum Encoder {
             obj = elements
           }
 
-          if config.encodeValuesOnly, let enc = config.encoder {
-            elements = elements.map { value in
-              enc(describeForComma(value, charset: config.charset), nil, nil)
-            }
-            seqList = elements
-            obj = elements
-          }
-
           commaEffectiveLength = elements.count
 
-          if !elements.isEmpty {
-            let joined = elements.map { describeForComma($0, charset: config.charset) }
-              .joined(
-                separator: ","
-              )
-            let valueForJoin: Any
-            if config.skipNulls && joined.isEmpty {
-              valueForJoin = Undefined.instance
-            } else if joined.isEmpty {
-              valueForJoin = config.strictNullHandling ? NSNull() as Any : ""
-            } else {
-              valueForJoin = joined
-            }
-            nextKeyState = .single(["value": valueForJoin])
-          } else {
+          // Each element is encoded on its own and joined with a literal `,`, so a `,` inside
+          // an element is percent-encoded and the list round-trips (qs 6.17.2). The encoder
+          // sees the element itself, not its text; a nested list is joined like JS `join`.
+          if elements.isEmpty {
             nextKeyState = .single(["value": Undefined.instance])
+          } else if elements.count == 1, isNullish(elements[0]) {
+            nextKeyState = .single(["value": NSNull()])
+          } else {
+            let joined =
+              elements.map { element -> String in
+                if isNullish(element) { return "" }
+                let value = unwrapOptional(element) ?? element
+                if let enc = config.encoder { return enc(value, nil, nil) }
+                return CommaList.joined(value) { describeForComma($0, charset: config.charset) }
+              }
+              .joined(separator: ",")
+            nextKeyState = .single(["value": joined])
           }
         } else if let iterableFilter = config.filter as? IterableFilter {
           nextKeyState = keyState(from: filterIterableKeys(iterableFilter.iterable))
@@ -425,11 +423,12 @@ internal enum Encoder {
           childPath = adjustedPath.append(bracketSegment(for: encodedKey))
         }
 
-        let childEncoder: ValueEncoder?
-        if config.isCommaListFormat && config.encodeValuesOnly && frame.seqList != nil {
-          childEncoder = nil
-        } else {
-          childEncoder = config.encoder
+        // A joined comma value is already encoded: with `encodeValuesOnly` nothing is encoded
+        // again; otherwise only the key is, unless a filter replaces the value.
+        let joinedComma = isCommaSentinel && config.isCommaListFormat && frame.seqList != nil
+        var childConfig = config.withEncoder(joinedComma && config.encodeValuesOnly ? nil : config.encoder)
+        if joinedComma, config.encoder != nil, !config.encodeValuesOnly {
+          childConfig.commaEncodedValue = value as? String
         }
 
         frame.phase = .awaitChild
@@ -438,7 +437,7 @@ internal enum Encoder {
             object: value,
             undefined: valueUndefined,
             path: childPath,
-            config: config.withEncoder(childEncoder),
+            config: childConfig,
             depth: frame.depth + 1
           )
         )
@@ -832,6 +831,16 @@ extension QsSwift.Encoder {
   }
 
   /// Describes a value for comma-separated encoding, handling nil and optional values.
+  /// `nil`, a boxed `nil` or `NSNull`.
+  @inline(__always)
+  private static func isNullish(_ any: Any?) -> Bool {
+    guard let any else { return true }
+    if any is NSNull { return true }
+    guard isOptional(any) else { return false }
+    let unwrapped = unwrapOptional(any)
+    return unwrapped == nil || unwrapped is NSNull
+  }
+
   @inline(__always)
   private static func describeForComma(_ any: Any?, charset: String.Encoding) -> String {
     guard let any = any else { return "" }

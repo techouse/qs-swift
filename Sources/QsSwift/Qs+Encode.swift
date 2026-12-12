@@ -159,7 +159,16 @@ extension Qs {
     let valueEncoder: ValueEncoder? =
       options.encode
       ? { @Sendable (value: Any?, charset: String.Encoding?, format: Format?) -> String in
-        options.getEncoder(value, charset: charset, format: format)
+        // The comma format hands the encoder each element; the default encoder writes a
+        // nested list as its joined text (`[["x", "y"], "z"]` → `x%2Cy,z`), like qs.
+        if !options.hasCustomEncoder, let list = value, CommaList.isList(list) {
+          let text = CommaList.joined(list) { item in
+            guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }
+            return JsNumber.describe(item)
+          }
+          return options.getEncoder(text, charset: charset, format: format)
+        }
+        return options.getEncoder(value, charset: charset, format: format)
       }
       : nil
     let dateSerializer: DateSerializer = { @Sendable (date: Date) -> String in

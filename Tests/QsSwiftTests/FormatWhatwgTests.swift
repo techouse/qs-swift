@@ -62,7 +62,7 @@ struct FormatWhatwgTests {
       Utils.encode(value, charset: charset ?? .utf8, format: format ?? .rfc3986)
     })
     #expect(try Qs.encode(["a": "~* "], options: wrapping) == "a=%7E*+")
-    #expect(try Qs.encode(["a": ["~ x", "*"]], options: whatwg.copy(listFormat: .comma)) == "a=%7E+x%2C*")
+    #expect(try Qs.encode(["a": ["~ x", "*"]], options: whatwg.copy(listFormat: .comma)) == "a=%7E+x,*")
   }
 
   @Test("WHATWG serialization matches URLSearchParams")
