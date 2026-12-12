@@ -182,17 +182,27 @@ struct CrossPortHazardTests {
       second.removeAllObjects()
     }
 
-    let decoded = try Qs.decode(["a[0]": "x", "a": [first, second]])
-    let a = try #require(decoded["a"] as? [Any])
-    #expect(a.first as? String == "x")
-    let merged = try #require(a.last as? [String: Any])
-    #expect(merged["b"] as? [String] == ["c", "c"])
-    // Node keeps the cycle; Swift returns value types, so the back-reference is cut to null.
-    #expect(leakedInternals(decoded).isEmpty)
+    // Put both cyclic values at the same index regardless of Dictionary traversal.
+    for other in [first, second] {
+      let decoded = try Qs.decode(["a[0]": first, "a": [other]])
+      let a = try #require(decoded["a"] as? [Any])
+      #expect(a.count == 1)
+      let merged = try #require(a.first as? [String: Any])
+      #expect(merged["b"] as? [String] == ["c", "c"])
+      #expect(leakedInternals(decoded).isEmpty)
 
-    let twice = try Qs.decode(["a[0]": "x", "a": [first, first]])
-    let mergedTwice = try #require((twice["a"] as? [Any])?.last as? [String: Any])
-    #expect(mergedTwice["b"] as? [String] == ["c", "c"])
+      // Force the original three-way collision in order: the first map is
+      // appended after x and the following one merges into that new slot.
+      let target = DecodeList(["x" as Any])
+      let source = DecodeInput.value(from: [first, other])
+      let result = try DecodeMerge.merge(target, source, options: .init())
+      let list = try #require(DecodeFinalizer.uncompacted(result) as? [Any])
+      #expect(list.count == 2)
+      #expect(list.first as? String == "x")
+      let last = try #require(list.last as? [String: Any])
+      #expect(last["b"] as? [String] == ["c", "c"])
+      #expect(leakedInternals(list).isEmpty)
+    }
   }
 }
 

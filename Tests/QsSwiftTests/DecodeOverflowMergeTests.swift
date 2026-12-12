@@ -147,12 +147,11 @@ struct DecodeOverflowMergeTests {
     #expect(deepEqual(try Qs.decode("a=y&a[19]=x"), ["a": ["y", "x"]]))
     #expect(deepEqual(try Qs.decode("a=y&a[19]=x", options: .init(throwOnLimitExceeded: true)), ["a": ["y", "x"]]))
     #expect(deepEqual(try Qs.decode("a=y&a[1]=x", options: .init(listLimit: 2)), ["a": ["y", "x"]]))
-    #expect(
-      deepEqual(
-        try Qs.decode(["a": "y", "a[1]": "x"], options: .init(listLimit: 2, throwOnLimitExceeded: true)),
-        ["a": ["y", "x"]]
-      )
-    )
+    let input: [String: Any?] = ["a": "y", "a[1]": "x"]
+    let expected = input.keys.first == "a" ? ["y", "x"] : ["x", "y"]
+    let strict = DecodeOptions(listLimit: 2, throwOnLimitExceeded: true)
+    #expect(deepEqual(try Qs.decode(input, options: strict), ["a": expected]))
+    #expect(deepEqual(try Qs.decode("a[1]=x&a=y", options: strict), ["a": ["x", "y"]]))
   }
 
   // MARK: - item 19: an opaque value sharing a key with a bracket key
@@ -160,22 +159,39 @@ struct DecodeOverflowMergeTests {
   @Test("object input: a Date that shares a key with a bracket key is a value")
   func opaqueValues() throws {
     let date = Date(timeIntervalSince1970: 0)
-    let first = try #require(try Qs.decode(["b": date, "b[c]": "x"])["b"] as? [Any])
+    // Dictionary traversal varies with the hash seed. Assert the exact order
+    // encountered, then exercise both orders with a typed query decoder.
+    let input: [String: Any?] = ["b": date, "b[c]": "x"]
+    let first = try #require(try Qs.decode(input)["b"] as? [Any])
+    let dateIndex = input.keys.first == "b" ? 0 : 1
     #expect(first.count == 2)
-    #expect(first.first as? Date == date)
-    #expect((first.last as? [String: Any])?["c"] as? String == "x")
+    #expect(first[dateIndex] as? Date == date)
+    #expect((first[1 - dateIndex] as? [String: Any])?["c"] as? String == "x")
 
-    let appended = try #require(try Qs.decode(["b": date, "b[]": "y"])["b"] as? [Any])
+    let listInput: [String: Any?] = ["b": date, "b[]": "y"]
+    let appended = try #require(try Qs.decode(listInput)["b"] as? [Any])
+    let listIndex = listInput.keys.first == "b" ? 0 : 1
     #expect(appended.count == 2)
-    #expect(appended.first as? Date == date)
-    #expect(appended.last as? String == "y")
+    #expect(appended[listIndex] as? Date == date)
+    #expect(appended[1 - listIndex] as? String == "y")
 
     let url = try #require(URL(string: "https://example.com"))
-    let lenient = try #require(
-      try Qs.decode(["b[c]": "x", "b": url], options: .init(strictMerge: false))["b"] as? [Any]
-    )
+    let urlInput: [String: Any?] = ["b[c]": "x", "b": url]
+    let lenient = try #require(try Qs.decode(urlInput, options: .init(strictMerge: false))["b"] as? [Any])
+    let urlIndex = urlInput.keys.first == "b" ? 0 : 1
     #expect(lenient.count == 2)
-    #expect(lenient.last as? URL == url)
+    #expect(lenient[urlIndex] as? URL == url)
+    #expect((lenient[1 - urlIndex] as? [String: Any])?["c"] as? String == "x")
+
+    let typed = DecodeOptions(decoder: { value, _, kind in
+      if kind == .value && value == "date" { return date }
+      return value
+    })
+    for (query, index) in [("b=date&b[c]=x", 0), ("b[c]=x&b=date", 1)] {
+      let values = try #require(try Qs.decode(query, options: typed)["b"] as? [Any])
+      #expect(values[index] as? Date == date)
+      #expect((values[1 - index] as? [String: Any])?["c"] as? String == "x")
+    }
   }
 
   // MARK: - historical: `a[]` with strictNullHandling and allowEmptyLists
