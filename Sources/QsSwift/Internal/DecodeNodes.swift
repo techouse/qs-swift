@@ -20,6 +20,9 @@ internal final class DecodeList {
   private(set) var elements: [Int: Any]
   /// One past the highest index ever written (JavaScript `length`).
   private(set) var length: Int
+  /// Set when this list is the pair a `strictMerge` conflict produced: the index of the last
+  /// conflicting value, so further conflicts at the same path append instead of nesting.
+  var conflictMaxIndex: Int?
 
   @usableFromInline
   init() {
@@ -106,6 +109,9 @@ internal final class DecodeMap {
   private var indexKeyCount: Int = 0
   /// Highest numeric index when this map is an overflowed list; `nil` otherwise.
   var overflowMaxIndex: Int?
+  /// Highest numeric index when this map came from a `strictMerge` conflict pair; `nil`
+  /// otherwise. A further conflict at the same path is appended after it.
+  var conflictMaxIndex: Int?
 
   @usableFromInline
   init() {

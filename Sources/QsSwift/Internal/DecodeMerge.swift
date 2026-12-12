@@ -69,8 +69,19 @@ internal enum DecodeMerge {
           map.overflowMaxIndex = next
           return .done(map)
         }
+        if options.strictMerge, let conflictMax = map.conflictMaxIndex {
+          // A repeated conflict at one path appends to the container the first one built,
+          // so nesting stays bounded however many conflicts the input has (qs 6.17.1).
+          let next = nextIndex(after: conflictMax)
+          if options.throwOnLimitExceeded, next >= options.listLimit { throw limitError(options) }
+          map.set(source, at: next)
+          map.conflictMaxIndex = next
+          return .done(map)
+        }
         if options.strictMerge {
-          return .done(try limitedPair(map, source, options: options))
+          let conflict = try limitedPair(map, source, options: options)
+          (conflict as? DecodeList)?.conflictMaxIndex = 1
+          return .done(conflict)
         }
         let key = String(describing: source)
         if !key.isEmpty { map.set(true, for: key) }
@@ -119,6 +130,10 @@ internal enum DecodeMerge {
       accumulator = map
     } else if let list = target as? DecodeList {
       accumulator = arrayToObject(list)
+      if list.conflictMaxIndex != nil {
+        // The list may have grown past its last conflict, so continue after its last index.
+        accumulator.conflictMaxIndex = list.length - 1
+      }
     } else {
       preconditionFailure("DecodeMerge: a container target must be a DecodeList or a DecodeMap")
     }
@@ -346,7 +361,7 @@ private final class MapMergeFrame: Frame {
     return true
   }
 
-  /// Overflow bookkeeping after each key, as in `qs`.
+  /// Overflow and conflict bookkeeping after each key, as in `qs`.
   private func didStore(_ key: String) {
     if let sourceMax = sourceOverflowMaxIndex, !accumulator.isOverflow {
       // Continue after the highest index either side holds (qs 6.17.1), so a later value
@@ -357,6 +372,11 @@ private final class MapMergeFrame: Frame {
       index > current
     {
       accumulator.overflowMaxIndex = index
+    }
+    if let current = accumulator.conflictMaxIndex, let index = DecodeKeys.numericIndex(key),
+      index > current
+    {
+      accumulator.conflictMaxIndex = index
     }
   }
 
