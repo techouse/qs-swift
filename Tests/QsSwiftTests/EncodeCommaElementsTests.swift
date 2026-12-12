@@ -131,6 +131,32 @@ struct EncodeCommaElementsTests {
     #expect(try Qs.encode(["a": deep], options: comma) == "a=z%2Cn0%2Cn1%2Cn2%2Cn3,n4")
   }
 
+  @Test("nested comma elements respect depth before serializing a date or calling the encoder")
+  func nestedDepth() throws {
+    let recorder = Recorder()
+    let options = comma.copy(
+      dateSerializer: {
+        recorder.add($0)
+        return "epoch"
+      },
+      depth: 2
+    )
+    let input = ["a": [[[Date(timeIntervalSince1970: 0)]]]]
+    #expect(throws: EncodeError.depthExceeded(maxDepth: 2)) { try Qs.encode(input, options: options) }
+    #expect(recorder.values.isEmpty)
+    #expect(try Qs.encode(input, options: options.copy(depth: 3)) == "a=epoch")
+    #expect(recorder.values.count == 1)
+    let custom = comma.copy(
+      encoder: { value, _, _ in
+        recorder.add(value)
+        return "x"
+      },
+      depth: 1
+    )
+    #expect(throws: EncodeError.depthExceeded(maxDepth: 1)) { try Qs.encode(["a": [["x"]]], options: custom) }
+    #expect(recorder.values.count == 1)
+  }
+
   @Test("very deep nested lists are joined without recursion")
   func veryDeepNestedList() throws {
     // Swift itself releases nested arrays recursively, so the depth stays within what a

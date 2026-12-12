@@ -179,8 +179,8 @@ internal enum Encoder {
           obj = config.serializeDate?(date) ?? iso8601().string(from: date)
         } else if config.isCommaListFormat, let iterable = obj as? [Any] {
           // Dates inside nested lists are serialized too (qs `serializeJoinedDates`).
-          obj = iterable.map { element -> Any in
-            CommaList.serializingDates(element) { date in
+          obj = try iterable.map { element -> Any in
+            try CommaList.serializingDates(element, depth: frame.depth - depth + 1, maxDepth: config.maxDepth) { date in
               config.serializeDate?(date) ?? iso8601().string(from: date)
             }
           }

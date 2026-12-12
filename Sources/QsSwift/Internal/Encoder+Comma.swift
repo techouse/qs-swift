@@ -22,11 +22,20 @@ internal enum CommaList {
 
   /// `value` with every `Date` serialized, also inside nested lists. A list without dates
   /// is returned unchanged (same type and identity), like `qs`'s `serializeJoinedDates`.
-  static func serializingDates(_ value: Any, _ serialize: (Date) -> String) -> Any {
+  static func serializingDates(
+    _ value: Any,
+    depth: Int,
+    maxDepth: Int,
+    _ serialize: (Date) -> String
+  ) throws -> Any {
+    guard depth <= maxDepth else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
     if let date = value as? Date { return serialize(date) }
     guard isList(value) else { return value }
-    return fold(
+    return try fold(
       value,
+      checkDepth: { nested in
+        guard nested <= maxDepth - depth else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
+      },
       leaf: { item in (item as? Date).map(serialize) ?? item },
       cycle: "",
       finish: { original, mapped, changed in changed ? mapped : original }
@@ -39,6 +48,7 @@ internal enum CommaList {
     guard isList(value) else { return isMap(value) ? "[object Object]" : describe(value) }
     let result = fold(
       value,
+      checkDepth: { _ in },  // The date pass already validated this path.
       leaf: { item in isMap(item) ? "[object Object]" : describe(item) },
       cycle: "",
       finish: { _, mapped, _ in mapped.map { $0 as? String ?? "" }.joined(separator: ",") }
@@ -60,16 +70,18 @@ internal enum CommaList {
   /// Post-order map over nested lists without recursion.
   ///
   /// - Parameters:
+  ///   - checkDepth: validates each child before visiting it.
   ///   - leaf: maps a non-list element; a `String` returned for a non-`String` element marks
   ///     the enclosing lists as changed.
   ///   - cycle: the value used for a list that is already being visited.
   ///   - finish: builds a list's result from its original value and mapped elements.
   private static func fold(
     _ root: Any,
+    checkDepth: (Int) throws -> Void,
     leaf: (Any) -> Any,
     cycle: Any,
     finish: (_ original: Any, _ mapped: [Any], _ changed: Bool) -> Any
-  ) -> Any {
+  ) rethrows -> Any {
     var active = Set<ObjectIdentifier>()
     var stack = [frame(for: root)]
     if let id = stack[0].identity { active.insert(id) }
@@ -88,6 +100,7 @@ internal enum CommaList {
         continue
       }
 
+      try checkDepth(stack.count)
       let item = stack[top].items[stack[top].index]
       stack[top].index += 1
 
@@ -110,7 +123,7 @@ internal enum CommaList {
   }
 
   private static func frame(for list: Any) -> Frame {
-    if let array = list as? NSArray, type(of: list) is AnyClass {
+    if type(of: list) is AnyClass, let array = list as? NSArray {
       return Frame(original: list, items: array.map { $0 }, identity: ObjectIdentifier(array))
     }
     return Frame(original: list, items: list as? [Any] ?? [], identity: nil)
