@@ -50,12 +50,18 @@ extension QsSwift.Decoder {
     // Compute current list length if the last segment is "[]"
     let currentListLength: Int = {
       guard let last = chain.last, last == "[]" else { return 0 }
-      // Try to interpret parent as an integer index (best-effort mirroring the Kotlin)
       let parentKey = chain.dropLast().joined()
-      guard let idx = Int(parentKey), let outer = value as? DecodeList,
-        let inner = outer[idx] as? DecodeList
+      guard let idx = parseJavaScriptArrayIndex(parentKey),
+        let outer = value as? DecodeList,
+        let item = outer[idx]
       else { return 0 }
-      return inner.length
+      if let inner = item as? DecodeList {
+        return inner.length
+      }
+      if let str = item as? String {
+        return str.utf16.count
+      }
+      return 0
     }()
 
     var leaf: Any =

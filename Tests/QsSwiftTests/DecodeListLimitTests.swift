@@ -120,4 +120,27 @@ struct DecodeListLimitTests {
       _ = try Qs.decode("a=x,y&a=z", options: combine)
     }
   }
+
+  // MARK: - Structured decode numeric-root currentListLength
+
+  @Test("structured numeric-root [] checks list length and UTF-16 string length, ignoring non-canonical roots")
+  func structuredNumericRootCurrentListLength() throws {
+    for parseLists in [true, false] {
+      let limit1 = DecodeOptions(listLimit: 1, parseLists: parseLists, throwOnLimitExceeded: true)
+      #expect(throws: DecodeError.listLimitExceeded(limit: 1)) {
+        _ = try Qs.decode(["0[]": ["ab"]], options: limit1)
+      }
+
+      let limit2 = DecodeOptions(listLimit: 2, parseLists: parseLists, throwOnLimitExceeded: true)
+      #expect(throws: DecodeError.listLimitExceeded(limit: 2)) {
+        _ = try Qs.decode(["0[]": ["😀"]], options: limit2)
+      }
+    }
+
+    let strict1 = DecodeOptions(listLimit: 1, throwOnLimitExceeded: true)
+    #expect(deepEqual(try decoded(["00[]": [["a", "b"]]], strict1), ["00": [["a", "b"]]]))
+    #expect(deepEqual(try decoded(["+0[]": [["a", "b"]]], strict1), ["+0": [["a", "b"]]]))
+    // Decision D10: map-owned "length" keys are not duck-typed array lengths.
+    #expect(deepEqual(try decoded(["0[]": [["length": 1]]], strict1), ["0": [["length": 1]]]))
+  }
 }
