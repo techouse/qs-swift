@@ -58,6 +58,14 @@ struct EncodeCommaElementsTests {
 
   // MARK: - nulls, empty strings and round-trip markers
 
+  @Test("skipNulls preserves empty strings both inside and outside comma lists")
+  func presentEmptyStrings() throws {
+    for options in [EncodeOptions(skipNulls: true), comma.copy(skipNulls: true)] {
+      #expect(try Qs.encode(["a": "", "b": "1", "c": NSNull()], options: options) == "a=&b=1")
+      #expect(try Qs.encode(["a": ["x": ""]], options: options) == "a%5Bx%5D=")
+    }
+  }
+
   @Test("nulls and empty strings keep their slots")
   func nullsAndEmptyStrings() throws {
     #expect(try Qs.encode(["a": ["", ""]], options: comma) == "a=,")
