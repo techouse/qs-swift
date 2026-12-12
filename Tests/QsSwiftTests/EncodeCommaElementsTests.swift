@@ -64,12 +64,35 @@ struct EncodeCommaElementsTests {
     #expect(try Qs.encode(["a": [NSNull(), "x"]], options: comma) == "a=,x")
     #expect(try Qs.encode(["a": [NSNull(), NSNull()]], options: comma.copy(skipNulls: true)) == "a=,")
     // A single empty string is a value; a single null is null.
+    for encode in [true, false] {
+      let options = comma.copy(encode: encode, skipNulls: true, strictNullHandling: true)
+      #expect(try Qs.encode(["a": [""]], options: options) == "a=")
+      #expect(try Qs.encode(["a": [NSNull()]], options: options) == "")
+    }
     #expect(try Qs.encode(["a": [""]], options: comma.copy(strictNullHandling: true)) == "a=")
     #expect(try Qs.encode(["a": [NSNull()]], options: comma.copy(strictNullHandling: true)) == "a")
     #expect(try Qs.encode(["a": [NSNull()]], options: comma.copy(skipNulls: true)) == "")
     #expect(try Qs.encode(["a": [NSNull()]], options: comma) == "a=")
     #expect(try Qs.encode(["a": [Any]()], options: comma) == "")
     #expect(try Qs.encode(["a": [Any]()], options: comma.copy(allowEmptyLists: true)) == "a[]")
+  }
+
+  @Test("a map is a single comma element even with a length or toString field")
+  func commaMaps() throws {
+    let map: [String: Any] = ["length": 0, "toString": "x"]
+    let input: [String: Any] = ["a": [map, [1, map]]]
+    for valuesOnly in [true, false] {
+      #expect(
+        try Qs.encode(input, options: comma.copy(encodeValuesOnly: valuesOnly))
+          == "a=%5Bobject%20Object%5D,1%2C%5Bobject%20Object%5D"
+      )
+    }
+    #expect(try Qs.encode(input, options: comma.copy(encode: false)) == "a=[object Object],1,[object Object]")
+    let custom = comma.copy(encoder: { value, _, _ in
+      if let map = value as? [String: Any] { return map["toString"] as? String ?? "missing" }
+      return value as? String ?? ""
+    })
+    #expect(try Qs.encode(["a": [map]], options: custom) == "a=x")
   }
 
   @Test("commaRoundTrip marks one-element lists")

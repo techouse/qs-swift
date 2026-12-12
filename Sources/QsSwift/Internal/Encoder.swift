@@ -229,7 +229,9 @@ internal enum Encoder {
           return unwrapOptional(some) ?? some
         }()
 
-        if Utils.isNonNullishPrimitive(normalizedScalar, skipNulls: config.skipNulls)
+        // A joined empty string is a present comma value. The single-null case was
+        // handled separately before creating the child frame.
+        if Utils.isNonNullishPrimitive(normalizedScalar, skipNulls: config.skipNulls && !config.isCommaListFormat)
           || normalizedScalar is Data
         {
           if let enc = config.encoder {

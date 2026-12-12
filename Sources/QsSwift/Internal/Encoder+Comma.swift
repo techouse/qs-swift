@@ -1,4 +1,5 @@
 import Foundation
+import OrderedCollections
 
 /// Helpers for `ListFormat.comma`, which joins a list into one value like JavaScript's
 /// `Array.prototype.join(',')`.
@@ -11,6 +12,12 @@ internal enum CommaList {
   @inline(__always)
   static func isList(_ value: Any) -> Bool {
     value is [Any] || value is NSArray
+  }
+
+  /// In comma mode a dictionary occupies one slot. Its keys are not serialized as subfields.
+  static func isMap(_ value: Any) -> Bool {
+    value is [AnyHashable: Any] || value is OrderedDictionary<String, Any>
+      || value is OrderedDictionary<AnyHashable, Any>
   }
 
   /// `value` with every `Date` serialized, also inside nested lists. A list without dates
@@ -29,10 +36,10 @@ internal enum CommaList {
   /// The joined text of a list: elements separated by `,`, nested lists joined the same way,
   /// `nil`/`NSNull` as empty text, and every other element rendered by `describe`.
   static func joined(_ value: Any, describe: (Any) -> String) -> String {
-    guard isList(value) else { return describe(value) }
+    guard isList(value) else { return isMap(value) ? "[object Object]" : describe(value) }
     let result = fold(
       value,
-      leaf: { item in describe(item) },
+      leaf: { item in isMap(item) ? "[object Object]" : describe(item) },
       cycle: "",
       finish: { _, mapped, _ in mapped.map { $0 as? String ?? "" }.joined(separator: ",") }
     )

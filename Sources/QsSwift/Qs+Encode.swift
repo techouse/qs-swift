@@ -162,7 +162,9 @@ extension Qs {
       ? { @Sendable (value: Any?, charset: String.Encoding?, format: Format?) -> String in
         // The comma format hands the encoder each element; the default encoder writes a
         // nested list as its joined text (`[["x", "y"], "z"]` → `x%2Cy,z`), like qs.
-        if !options.hasCustomEncoder, let list = value, CommaList.isList(list) {
+        if listFormat == .comma, !options.hasCustomEncoder, let list = value,
+          CommaList.isList(list) || CommaList.isMap(list)
+        {
           let text = CommaList.joined(list) { item in
             guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }
             return JsNumber.describe(item)
