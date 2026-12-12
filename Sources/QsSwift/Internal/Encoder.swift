@@ -319,7 +319,16 @@ internal enum Encoder {
         let adjustedPath = shouldAppendRoundTripMarker ? pathForChildren.append("[]") : pathForChildren
 
         if config.allowEmptyLists, let seqList, seqList.isEmpty {
-          finishFrame(adjustedPath.append("[]").materialize())
+          // The key is encoded and formatted like any other key; the `[]` marker is not
+          // (qs 6.17.1, #561).
+          let path = adjustedPath.materialize()
+          let keyPart: String
+          if let enc = config.encoder, !config.encodeValuesOnly {
+            keyPart = enc(path, nil, nil)
+          } else {
+            keyPart = path
+          }
+          finishFrame(config.formatter.apply(keyPart) + "[]")
           continue
         }
 
