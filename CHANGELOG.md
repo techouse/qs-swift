@@ -1,5 +1,6 @@
 ## Unreleased
 
+- [FIX] encode: in ISO-8859-1 a literal `+` in a key or value is written as `%2B`, so it no longer decodes back to a space (`["a": "b+c"]` → `a=b%2Bc`), matching `qs@6.17.1` and the UTF-8 path.
 - [FIX] decode: under `strictMerge` (the default), repeated object/scalar conflicts at one path append to the container the first conflict built instead of nesting it one level deeper each time, so output depth stays constant however many conflicts the input holds (`a[b][c0]=x&a[b]t0=p0&a[b][c1]=x&a[b]t1=p1…`), matching `qs@6.17.1`. A conflict is appended after every numeric key the container already holds, and with `throwOnLimitExceeded` throws once the container would exceed `listLimit` (`a[z]=o&a=p&a[y]=q&[a]=r` at `listLimit: 2`).
 - [FIX] decode: the two-element list built when values collide (`[a]=x&a=y`, or `a[b]=x&a=y` under `strictMerge`) is subject to `listLimit` like any other list, matching `qs@6.17.1`: it throws with `throwOnLimitExceeded`, or otherwise becomes an indexed map (`{"0": "x", "1": "y"}` at `listLimit: 1`).
 - [FIX] decode: when an overflowed list merges into a map, the next appended value continues after the highest numeric key either side holds, so it no longer overwrites a value the map already had (`a[2]=v1&a=v5&a=v7&[a]x=v9` with `listLimit: 1, parseLists: false` keeps `v1`), matching `qs@6.17.1`.

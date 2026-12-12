@@ -52,7 +52,9 @@ extension QsSwift.Utils {
         last = range.location + range.length
       }
       out += ns.substring(from: last)
-      return out
+      // `escape` leaves `+` alone, but a literal `+` decodes back to a space, so encode it to
+      // round-trip, as the UTF-8 path already does (qs 6.17.1).
+      return out.contains("+") ? out.replacingOccurrences(of: "+", with: "%2B") : out
     }
 
     // Fast path: if no byte needs encoding, return the original

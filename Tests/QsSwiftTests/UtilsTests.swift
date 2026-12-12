@@ -67,7 +67,8 @@ struct UtilsTests {
 
   @Test("Utils.encode - encodes latin1")
   func testEncodeLatin1() async throws {
-    #expect(Utils.encode("foo+bar", charset: .isoLatin1) == "foo+bar")
+    // qs 6.17.1: a literal `+` is percent-encoded so it does not decode back to a space
+    #expect(Utils.encode("foo+bar", charset: .isoLatin1) == "foo%2Bbar")
     // exceptions
     #expect(Utils.encode("foo-bar", charset: .isoLatin1) == "foo-bar")
     #expect(Utils.encode("foo_bar", charset: .isoLatin1) == "foo_bar")
