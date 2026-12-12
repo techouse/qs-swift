@@ -78,7 +78,7 @@ struct UtilsTests {
     #expect(Utils.encode("foo bar", charset: .isoLatin1) == "foo%20bar")
     // parentheses
     #expect(Utils.encode("foo(bar)", charset: .isoLatin1) == "foo%28bar%29")
-    #expect(Utils.encode("foo(bar)", charset: .isoLatin1, format: .rfc1738) == "foo(bar)")
+    #expect(Utils.encode("foo(bar)", charset: .isoLatin1, format: .rfc1738) == "foo%28bar%29")
   }
 
   @Test("Utils.encode - encodes empty string")
@@ -95,7 +95,7 @@ struct UtilsTests {
   func testEncodeUnicodeIso88591() async throws {
     #expect(
       Utils.encode("abc 123 💩", charset: .isoLatin1)
-        == "abc%20123%20%26%2355357%3B%26%2356489%3B"
+        == "abc%20123%20%26%23128169%3B"
     )
   }
 
@@ -142,7 +142,7 @@ struct UtilsTests {
 
   @Test("Utils.encode - encodes emoji with ISO-8859-1 charset")
   func testEncodeEmojiIso88591() async throws {
-    #expect(Utils.encode("💩", charset: .isoLatin1) == "%26%2355357%3B%26%2356489%3B")
+    #expect(Utils.encode("💩", charset: .isoLatin1) == "%26%23128169%3B")
   }
 
   @Test("Utils.encode - encodes nil values")

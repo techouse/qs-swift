@@ -35,26 +35,7 @@ extension QsSwift.Utils {
     if str.isEmpty { return "" }
 
     if charset == .isoLatin1 {
-      let escaped = _escape(str, format: format)
-      let ns = escaped as NSString
-      var out = ""
-      var last = 0
-      for match in uEscapeRegex.matches(in: escaped, range: NSRange(location: 0, length: ns.length)) {
-        let range = match.range
-        let hexRange = match.range(at: 1)
-        out += ns.substring(with: NSRange(location: last, length: range.location - last))
-        let hex = ns.substring(with: hexRange)
-        if let codepoint = Int(hex, radix: 16) {
-          out += "%26%23\(codepoint)%3B"
-        } else {
-          out += ns.substring(with: range)
-        }
-        last = range.location + range.length
-      }
-      out += ns.substring(from: last)
-      // `escape` leaves `+` alone, but a literal `+` decodes back to a space, so encode it to
-      // round-trip, as the UTF-8 path already does (qs 6.17.1).
-      return out.contains("+") ? out.replacingOccurrences(of: "+", with: "%2B") : out
+      return encodeIsoLatin1(str)
     }
 
     // Fast path: if no byte needs encoding, return the original
@@ -98,6 +79,31 @@ extension QsSwift.Utils {
     default:
       return false
     }
+  }
+
+  // MARK: - ISO-8859-1
+
+  /// Encodes like qs's ISO-8859-1 branch: JavaScript `escape`, with `+` encoded (so it does not
+  /// decode back to a space, qs 6.17.1) and every character above U+00FF written as one HTML
+  /// numeric entity of its code point (qs 6.17.2: `😀` → `%26%23128512%3B`, not one entity per
+  /// UTF-16 half). An unpaired surrogate is U+FFFD in a Swift `String`, so it becomes
+  /// `%26%2365533%3B`, as in qs. `(` and `)` are always encoded, whatever the format.
+  private static func encodeIsoLatin1(_ str: String) -> String {
+    var out = String()
+    out.reserveCapacity(str.utf8.count * 3)
+    for scalar in str.unicodeScalars {
+      let value = scalar.value
+      if value < 128, value != 0x2B, isEscapeSafe(UInt8(value), allowParens: false) {
+        out.unicodeScalars.append(scalar)
+      } else if value < 256 {
+        out += hexTable[Int(value)]
+      } else {
+        out += "%26%23"
+        out += String(value)
+        out += "%3B"
+      }
+    }
+    return out
   }
 
   // MARK: - Escape
@@ -191,9 +197,4 @@ extension QsSwift.Utils {
     out += String(bytes: bytes, encoding: .utf8) ?? ""
   }
 
-  private static let uEscapeRegex: NSRegularExpression = {
-    // Constant, known-valid pattern; safe to force-try.
-    // swiftlint:disable:next force_try
-    try! NSRegularExpression(pattern: #"%u([0-9A-Fa-f]{4})"#)
-  }()
 }
