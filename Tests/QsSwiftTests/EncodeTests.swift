@@ -1825,6 +1825,25 @@ struct EncodeTests {
         options: EncodeOptions(sort: sort)
       ) == "a=c&b=f&z%5Bi%5D=b&z%5Bj%5D=a"
     )
+
+    // Nested keys selected by IterableFilter inherit the sorted filter order without mutating it.
+    let filter = IterableFilter(["z", "a", "c", "b"])
+    #expect(
+      try Qs.encode(
+        ["a": ["c": 1, "b": 2], "z": 3],
+        options: EncodeOptions(encode: false, filter: filter, sort: sort)
+      ) == "a[b]=2&a[c]=1&z=3"
+    )
+    #expect(filter.iterable.compactMap { $0 as? String } == ["z", "a", "c", "b"])
+
+    // Array indices are sorted by their string representation like Node qs.
+    let eleven = (0...10).map { "v\($0)" }
+    #expect(
+      try Qs.encode(
+        ["a": eleven],
+        options: EncodeOptions(encode: false, sort: sort)
+      ) == "a[0]=v0&a[1]=v1&a[10]=v10&a[2]=v2&a[3]=v3&a[4]=v4&a[5]=v5&a[6]=v6&a[7]=v7&a[8]=v8&a[9]=v9"
+    )
   }
 
   @Test("Encoder.encode: NSDictionary + custom Sorter (mixed key types)")

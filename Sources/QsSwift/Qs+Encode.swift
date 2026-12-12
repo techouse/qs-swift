@@ -130,6 +130,7 @@ extension Qs {
       }
     }
 
+    var effectiveFilter = options.filter
     if let it = options.filter as? IterableFilter {
       objKeys = it.iterable
       keysLockedByFilter = true
@@ -142,7 +143,11 @@ extension Qs {
 
     // --------- Ordering policy (see doc above) ---------
     if let sorter = options.sort, let keys = objKeys {
-      objKeys = keys.sorted { sorter($0, $1) < 0 }
+      let sortedKeys = keys.sorted { sorter($0, $1) < 0 }
+      objKeys = sortedKeys
+      if keysLockedByFilter {
+        effectiveFilter = IterableFilter(sortedKeys)
+      }
     } else if arrayIndexKeys == nil && options.encode && !keysLockedByFilter, let keys = objKeys {
       // Deterministic default only when percent-encoding is on and filter did not lock keys.
       var ks = keys.compactMap { $0 as? String }  // top-level keys are Strings
@@ -218,7 +223,7 @@ extension Qs {
           encoder: valueEncoder,
           serializeDate: dateSerializer,
           sort: options.sort,
-          filter: options.filter,
+          filter: effectiveFilter,
           allowDots: options.getAllowDots,
           format: options.format,
           formatter: options.formatter,
