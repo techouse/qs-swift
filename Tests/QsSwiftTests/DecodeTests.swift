@@ -514,8 +514,8 @@ struct DecodeTests {
     #expect((a?["1"] as? String) == "X:c")
   }
 
-  @Test("comma + iso entities collapses before soft overflow")
-  func testComma_ListLimit_NonThrowingOverflowIsoEntitiesCollapseFirst() throws {
+  @Test("comma + iso entities keep the list, which then overflows softly (qs 6.17.1)")
+  func testComma_ListLimit_NonThrowingOverflowIsoEntitiesPerElement() throws {
     let opts = DecodeOptions(
       listLimit: 1,
       charset: .isoLatin1,
@@ -524,7 +524,10 @@ struct DecodeTests {
       throwOnLimitExceeded: false
     )
     let r = try Qs.decode("a=1,%26%239786%3B", options: opts)
-    #expect(r["a"] as? String == "1,☺")
+    let a = asDictString(r["a"])
+    #expect(a?.count == 2)
+    #expect(a?["0"] as? String == "1")
+    #expect(a?["1"] as? String == "☺")
   }
 
   // MARK: - GHSA-w7fw-mjwx-w883 parity (qs PR #545 / v6.14.2)
@@ -851,8 +854,8 @@ struct DecodeTests {
     #expect(asStrings(decoded["a"]) == ["x"])
   }
 
-  @Test("qs 6.15.3: numeric entities are interpreted before soft comma overflow")
-  func qs6153_numericEntitiesBeforeSoftCommaOverflow() throws {
+  @Test("qs 6.17.1: numeric entities keep the comma list, which overflows on its own")
+  func qs6171_numericEntitiesKeepCommaListBeforeSoftOverflow() throws {
     let decoded = try Qs.decode(
       "a=x&a=%26%239786%3B,%26%239787%3B",
       options: DecodeOptions(
@@ -864,7 +867,9 @@ struct DecodeTests {
     )
     let overflow = try #require(asDictString(decoded["a"]))
     #expect(overflow["0"] as? String == "x")
-    #expect(overflow["1"] as? String == "☺,☻")
+    let group = try #require(asDictString(overflow["1"]))
+    #expect(group["0"] as? String == "☺")
+    #expect(group["1"] as? String == "☻")
   }
 
   @Test("qs 6.16: bracketed comma groups enforce inner and outer boundaries")
@@ -3011,12 +3016,10 @@ struct CharsetDecodeTests {
     #expect(r["foo"] as? String == "&#9786;")
   }
 
-  @Test(
-    "comma:true + ISO-8859-1 + interpretNumericEntities does not crash, yields single element"
-  )
-  func commaIsoDoesNotCrash() throws {
-    // a[]=<comma-joined>; numeric entity should turn into "☺", and because "[]=" was used,
-    // the library wraps the scalar into a single-element list.
+  @Test("comma:true + ISO-8859-1 + interpretNumericEntities preserves the comma list (qs 6.17.1)")
+  func commaIsoPreservesList() throws {
+    // a[]=<comma list>; each element is interpreted on its own, and because "[]=" was used
+    // the list is wrapped as one element.
     let r = try Qs.decode(
       "b&a[]=1,\(urlEncodedNumSmiley)",
       options: .init(charset: .isoLatin1, comma: true, interpretNumericEntities: true)
@@ -3024,7 +3027,7 @@ struct CharsetDecodeTests {
 
     #expect(r["b"] as? String == "")
     #expect((r["a"] as? [Any])?.count == 1)
-    #expect((r["a"] as? [Any])?.first as? String == "1,☺")
+    #expect(((r["a"] as? [Any])?.first as? [Any]) as? [String] == ["1", "☺"])
   }
 
   @Test("does not interpret numeric entities when charset is UTF-8 (even if flag set)")

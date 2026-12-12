@@ -150,25 +150,19 @@ extension QsSwift.Decoder {
         }
       }
 
-      // Interpret numeric entities if asked (ISO‑8859‑1 only).
-      //
-      // Behavioral note / Kotlin & reference‑port parity:
-      // When `comma == true` has produced a *list* at this point, we intentionally
-      // collapse that list into a single **comma‑joined String** and interpret HTML
-      // numeric entities on that scalar. If the key was written as `a[]=...`, the
-      // scalar result is then wrapped by the `[]` handling to yield a **single‑element
-      // list** (e.g., ["1,☺"]). This matches the semantics in the Kotlin port and
-      // keeps the decode pipeline deterministic even when values contained commas.
-      if options.interpretNumericEntities, charset == .isoLatin1,
-        DecodeValue.isContainer(value) || !DecodeValue.isFalsy(value)
-      {
-        let text: String
+      // Interpret numeric entities if asked (ISO‑8859‑1 only). A comma list stays a list:
+      // each truthy element is interpreted on its own (qs 6.17.1, #629), so an entity
+      // that spells `,` (`&#44;`) never splits or joins elements.
+      if options.interpretNumericEntities, charset == .isoLatin1 {
         if let list = value as? DecodeList {
-          text = (0..<list.length).map { joinedText(list[$0]) }.joined(separator: ",")
-        } else {
-          text = String(describing: value)
+          for index in list.presentIndices {
+            if let element = list[index], !DecodeValue.isFalsy(element) {
+              list.set(interpretedEntities(element), at: index)
+            }
+          }
+        } else if !DecodeValue.isFalsy(value) {
+          value = interpretedEntities(value)
         }
-        value = Utils.interpretNumericEntities(text)
       }
 
       // Force list-of-lists only when RHS is already a list (comma path).
@@ -212,11 +206,10 @@ extension QsSwift.Decoder {
     return Utils.decode(token, charset: charset) ?? token
   }
 
-  /// `String(value)` for one element of a list joined by JavaScript `Array#join`.
+  /// Numeric entities interpreted in `String(value)` (qs stringifies non-string decoder results).
   @inline(__always)
-  private static func joinedText(_ value: Any?) -> String {
-    guard let value, !(value is NSNull), !(value is Undefined) else { return "" }
-    return String(describing: value)
+  private static func interpretedEntities(_ value: Any) -> String {
+    Utils.interpretNumericEntities(value as? String ?? String(describing: value))
   }
 
   @inline(__always)
