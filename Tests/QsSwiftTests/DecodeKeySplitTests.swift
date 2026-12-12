@@ -31,6 +31,18 @@ struct DecodeKeySplitTests {
     #expect(deepEqual(try Qs.decode("a[%3E=]=23"), ["a": [">=": "23"]]))
   }
 
+  @Test("a bracket used as the delimiter also splits on its percent escape")
+  func bracketDelimiter() throws {
+    let open = DecodeOptions(delimiter: StringDelimiter("["))
+    #expect(deepEqual(try Qs.decode("a%5Bk=v]=w", options: open), ["a": "", "k=v]": "w"]))
+    #expect(deepEqual(try Qs.decode("a=x%5bb=y", options: open), ["a": "x", "b": "y"]))
+    let close = DecodeOptions(delimiter: StringDelimiter("]"))
+    #expect(deepEqual(try Qs.decode("a=x%5Db=y", options: close), ["a": "x", "b": "y"]))
+    #expect(throws: DecodeError.parameterLimitExceeded(limit: 1)) {
+      try Qs.decode("a=x%5Bb=y", options: open.copy(parameterLimit: 1, throwOnLimitExceeded: true))
+    }
+  }
+
   @Test("a literal ]= still ends the key wherever it is")
   func literalBracketEquals() throws {
     #expect(deepEqual(try Qs.decode("a=%5Bx]=1"), ["a=": ["x": "1"]]))

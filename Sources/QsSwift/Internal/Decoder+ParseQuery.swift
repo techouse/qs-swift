@@ -99,14 +99,8 @@ extension QsSwift.Decoder {
       if index == skipIndex { continue }
       let part = parts[index]
 
-      // IMPORTANT: We prefer the '=' that immediately follows a closing bracket (']=')
-      // when present anywhere in the token. Some inputs legitimately contain multiple
-      // '=' characters (e.g. values like "c=d"). Choosing the very first '=' can
-      // mis-split keys like "a[b]=c=d". Keeping this heuristic preserves historical
-      // qs behavior across ports.
-      //
-      // Also note: we *only* normalize %5B/%5D within the **key slice** after we find
-      // `pos`, so scanning for "]=" here does not interact with percent-decoding.
+      // A literal ]= can end the key anywhere. An encoded close needs an
+      // opening bracket before the first equals sign (qs #658).
       let pos = splitPosition(in: part)
       // `[]` belongs to the key, which is the whole part when there is no `=` (qs 6.17.2).
       let hadBracketedEmpty = hasBracketedEmptySuffix(
@@ -246,7 +240,8 @@ extension QsSwift.Decoder {
     guard let stringDelimiter = options.delimiter as? StringDelimiter else { return nil }
     guard !stringDelimiter.value.isEmpty else { throw DecodeError.emptyDelimiter }
     guard stringDelimiter.value.utf8.count == 1,
-      let delimiterByte = stringDelimiter.value.utf8.first
+      let delimiterByte = stringDelimiter.value.utf8.first,
+      delimiterByte != 0x5B, delimiterByte != 0x5D
     else {
       return nil
     }
@@ -850,7 +845,16 @@ extension QsSwift.Decoder {
     if let maxParts, maxParts <= 0 { return [] }
 
     if let literal = delimiter as? StringDelimiter {
-      return try collectRawStringParts(input, delimiter: literal.value, maxParts: maxParts)
+      // qs recognizes escaped brackets before splitting. Only unescape brackets
+      // used by the delimiter here, retaining the other escapes for splitPosition.
+      var raw = input
+      if literal.value.contains("[") {
+        raw = raw.replacingOccurrences(of: "%5B", with: "[", options: .caseInsensitive)
+      }
+      if literal.value.contains("]") {
+        raw = raw.replacingOccurrences(of: "%5D", with: "]", options: .caseInsensitive)
+      }
+      return try collectRawStringParts(raw, delimiter: literal.value, maxParts: maxParts)
     }
 
     return collectRawIterableParts(
