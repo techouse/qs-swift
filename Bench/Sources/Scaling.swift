@@ -59,14 +59,34 @@ let scalingWorkloads: [ScalingWorkload] = [
     "strict limit, not hit (a[]=)",
     options: { size in DecodeOptions(listLimit: size, parameterLimit: .max, throwOnLimitExceeded: true) }
   ) { "a[]=\($0)" },
-  decodeWorkload("comma a=1,2,…", options: { _ in DecodeOptions(listLimit: .max, comma: true, parameterLimit: .max) }) {
+  decodeWorkload(
+    "duplicates with comma enabled",
+    options: { _ in DecodeOptions(listLimit: .max, comma: true, parameterLimit: .max) }
+  ) {
     "a=\($0)"
+  },
+  ScalingWorkload(name: "comma a=1,2,…") { size in
+    let input = "a=" + (0..<size).map(String.init).joined(separator: ",")
+    _ = try Qs.decode(input, options: DecodeOptions(listLimit: .max, comma: true))
+  },
+  decodeWorkload("sparse maps a[101i][key]") { "a[\($0 * 101)][key]=\($0)" },
+  ScalingWorkload(name: "strict limit, last push rejected") { size in
+    let options = DecodeOptions(listLimit: size - 1, parameterLimit: .max, throwOnLimitExceeded: true)
+    do {
+      _ = try Qs.decode(query(size) { "a[]=\($0)" }, options: options)
+      preconditionFailure("Expected the last push to exceed listLimit")
+    } catch DecodeError.listLimitExceeded(let limit) where limit == size - 1 {
+      return
+    }
   },
   decodeWorkload(
     "typed decoder duplicates",
     options: { _ in
       DecodeOptions(
-        decoder: { value, _, kind in kind == .key ? value : Int(value ?? "") as Any },
+        decoder: { value, _, kind in
+          if kind == .key { return value }
+          return Int(value ?? "")
+        },
         listLimit: .max,
         parameterLimit: .max
       )
@@ -99,6 +119,7 @@ func runScaling() throws {
   let sizes =
     env["SIZES"].map { $0.split(separator: ",").compactMap { Int($0) } }
     ?? [250, 500, 1000, 2000, 4000, 8000, 16000, 32000]
+  precondition(!sizes.isEmpty && sizes.allSatisfy { $0 >= 2 }, "Provide sizes of at least 2")
   let runs = max(1, Int(env["RUNS"] ?? "") ?? 3)
   let budget = Double(env["BUDGET_MS"] ?? "") ?? 4000
   let only = env["ONLY"]?.lowercased()
