@@ -177,6 +177,33 @@
   XCTAssertEqualObjects(m3[@"a"], @"2");
 }
 
+- (void)test_decode_dot_options_keep_the_bridge_contract {
+  // Unlike Swift's optional allowDots, this BOOL defaults to NO. Either flag enables dots.
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.allowDots = NO;
+  options.decodeDotInKeys = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a%252eb.c=x" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result, (@{ @"a.b" : @ { @"c" : @"x" } }));
+  XCTAssertEqual(QsDecodeErrorCodeDecodeDotInKeysRequiresAllowDots, 6);
+}
+
+- (void)test_decode_qs_6_17_entities_and_overflow {
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.charset = NSISOLatin1StringEncoding;
+  options.comma = YES;
+  options.interpretNumericEntities = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a[]=%26%2355357%3B%26%2356832%3B,%26%231114112%3B" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@[ @[ @"😀", @"�" ] ]));
+  options.listLimit = 2;
+  result = [Qs decode:@"a[1]=x&a[]=A&a[]=B&a[]=C" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@{ @"0" : @"A", @"1" : @"x", @"2" : @"B", @"3" : @"C" }));
+}
+
 - (void)test_decode_qs_6_15_3_cumulative_list_limits {
   QsDecodeOptions* strict = [[QsDecodeOptions alloc] init];
   strict.comma = YES;
