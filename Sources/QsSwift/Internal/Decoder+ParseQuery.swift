@@ -899,16 +899,74 @@ extension QsSwift.Decoder {
     return Array(parts.prefix(maxParts))
   }
 
-  /// Returns the preferred split position (`]=` preferred over first `=`).
+  /// The key/value split position of one raw part, in `Character`s (`-1` when there is no `=`).
+  ///
+  /// `]=` lets a bracket group contain `=` (`a[>=]=23`), but only a group that opens before the
+  /// first `=`: a `%5D=` inside a value (a URL from `encodeURI`, say) must not move the split
+  /// (qs 6.17.2, #658). A literal `]=` still ends the key wherever it is. Encoded brackets
+  /// (`%5B`/`%5D`, either hex case) count as brackets, as `qs` decodes them before splitting.
   @inline(__always)
   private static func splitPosition(in part: String) -> Int {
-    if let range = part.range(of: "]=") {
-      return part.distance(from: part.startIndex, to: range.lowerBound) + 1
+    let utf8 = part.utf8
+    var firstEquals: String.Index?
+    var bracketEquals: String.Index?
+    var opensBeforeFirstEquals = false
+    var hasLiteralBracketEquals = false
+    var previousWasClose = false
+    var previousWasLiteralClose = false
+
+    var index = utf8.startIndex
+    while index != utf8.endIndex {
+      let byte = utf8[index]
+      var next = utf8.index(after: index)
+      var isOpen = false
+      var isClose = false
+      var isLiteralClose = false
+
+      switch byte {
+      case 0x3D:  // =
+        if firstEquals == nil { firstEquals = index }
+        if previousWasClose, bracketEquals == nil { bracketEquals = index }
+        if previousWasLiteralClose { hasLiteralBracketEquals = true }
+      case 0x5B:  // [
+        isOpen = true
+      case 0x5D:  // ]
+        isClose = true
+        isLiteralClose = true
+      case 0x25:  // %5B / %5D
+        let first = next
+        if first != utf8.endIndex, utf8[first] == 0x35 {
+          let second = utf8.index(after: first)
+          if second != utf8.endIndex {
+            let folded = utf8[second] | 0x20
+            if folded == 0x62 || folded == 0x64 {
+              isOpen = folded == 0x62
+              isClose = folded == 0x64
+              next = utf8.index(after: second)
+            }
+          }
+        }
+      default:
+        break
+      }
+
+      if isOpen, firstEquals == nil { opensBeforeFirstEquals = true }
+      if hasLiteralBracketEquals, bracketEquals != nil, firstEquals != nil { break }
+      previousWasClose = isClose
+      previousWasLiteralClose = isLiteralClose
+      index = next
     }
-    if let eq = part.firstIndex(of: "=") {
-      return part.distance(from: part.startIndex, to: eq)
+
+    guard let firstEquals else { return -1 }
+    let split: String.Index
+    if let bracketEquals, bracketEquals != firstEquals,
+      opensBeforeFirstEquals || hasLiteralBracketEquals
+    {
+      split = bracketEquals
+    } else {
+      split = firstEquals
     }
-    return -1
+    return part.distance(from: part.startIndex, to: split)
   }
 
   /// Detects normalized key suffix `[]`, allowing literal and encoded brackets to mix.
