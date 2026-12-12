@@ -381,6 +381,7 @@ let N = Int(ProcessInfo.processInfo.environment["N"] ?? "") ?? 2000
 
 switch scenario {
 case "deep": try benchDeep(N)
+case "scaling": try runScaling()
 case "perf", "perf-encode-deep": try perfSnapshot()
 case "perf-decode", "perf-decode-snapshot": try perfDecodeSnapshot()
 case "perf-all":

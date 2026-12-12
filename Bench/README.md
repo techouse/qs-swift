@@ -8,6 +8,9 @@ Standalone benchmark harness for `QsSwift` / `QsObjC`.
 - `deep`: deep decode key path payload (`foo[p][p]...`).
 - `perf`: encode deep snapshot parity matrix (Swift + ObjC bridge).
 - `perf-decode`: decode C1/C2/C3 snapshot parity matrix (Swift + ObjC bridge).
+- `scaling`: decode/encode workloads at sizes 250…32k (repeated keys, `a[]` pushes, sequential, reversed and sparse
+  indices, nested lists, conflicts, soft overflow, strict limits, object input), printed as a Markdown table with the
+  ratio to the size a quarter as large (≈4 when linear). `SIZES`, `RUNS`, `BUDGET_MS` and `ONLY` tune it.
 
 `perf` uses:
 - depths: `2000`, `5000`, `12000`
