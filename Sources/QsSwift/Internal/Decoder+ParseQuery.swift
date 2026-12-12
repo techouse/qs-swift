@@ -82,11 +82,12 @@ extension QsSwift.Decoder {
     if options.charsetSentinel {
       for index in parts.indices {
         let token = parts[index]
-        // Allow UTF8 case and hex-digit case variations
-        if hasASCIIUtf8Prefix(token),
-          let kind = Sentinel.match(encodedPart: token, caseInsensitive: true)
-        {
-          charset = (kind == .charset) ? .utf8 : .isoLatin1
+        // The first `utf8=` part is the sentinel and is always dropped; only a known value
+        // selects the charset (qs). UTF8 case and hex-digit case variations are allowed.
+        if hasASCIIUtf8Prefix(token) {
+          if let kind = Sentinel.match(encodedPart: token, caseInsensitive: true) {
+            charset = (kind == .charset) ? .utf8 : .isoLatin1
+          }
           skipIndex = index
           break
         }
@@ -317,8 +318,10 @@ extension QsSwift.Decoder {
       firstTokenEnd &+= 1
     }
     let firstRange = 0..<firstTokenEnd
-    if let sentinel = sentinelKind(in: bytes, tokenRange: firstRange) {
-      let charset: String.Encoding = (sentinel == .charset) ? .utf8 : .isoLatin1
+    if hasASCIIUtf8Prefix(bytes, range: firstRange) {
+      let sentinel = sentinelKind(in: bytes, tokenRange: firstRange)
+      let charset: String.Encoding =
+        sentinel.map { $0 == .charset ? .utf8 : .isoLatin1 } ?? options.charset
       return try decodeFlatQuerySinglePass(
         bytes,
         options: options,
@@ -345,8 +348,10 @@ extension QsSwift.Decoder {
     var skipIndex = -1
     for index in tokenRanges.indices {
       let tokenRange = tokenRanges[index]
-      if let kind = sentinelKind(in: bytes, tokenRange: tokenRange) {
-        charset = (kind == .charset) ? .utf8 : .isoLatin1
+      if hasASCIIUtf8Prefix(bytes, range: tokenRange) {
+        if let kind = sentinelKind(in: bytes, tokenRange: tokenRange) {
+          charset = (kind == .charset) ? .utf8 : .isoLatin1
+        }
         skipIndex = index
         break
       }
