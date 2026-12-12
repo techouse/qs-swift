@@ -498,13 +498,27 @@ try Qs.encode(["a": "b", "c": "d", "e": "f"], options: .init(encode: false, filt
 // "a=b&e=f"
 ```
 
-### RFC 3986 vs RFC 1738 (spaces)
+### Encoding formats: RFC 3986, RFC 1738 and WHATWG
 
 ```swift
 try Qs.encode(["a": "b c"])                                   // "a=b%20c" (RFC 3986 default)
 try Qs.encode(["a": "b c"], options: .init(format: .rfc3986)) // "a=b%20c"
 try Qs.encode(["a": "b c"], options: .init(format: .rfc1738)) // "a=b+c"
 ```
+
+To percent-encode keys and values the way the
+[WHATWG `application/x-www-form-urlencoded` serializer](https://url.spec.whatwg.org/#concept-urlencoded-serializer)
+does (`URLSearchParams`, HTML form submission), use `.whatwg`. Like RFC 1738 it writes a space as `+`; it also leaves
+`*` unencoded but percent-encodes `~`, `(` and `)`. It only changes encoding, not how `nil`, dates, lists or maps are
+serialized:
+
+```swift
+try Qs.encode(["a": "b c~*()"], options: .init(format: .whatwg)) // "a=b+c%7E*%28%29"
+```
+
+`.whatwg` matches `URLSearchParams` only with the default UTF-8 charset and when keys are encoded too (not with
+`encodeValuesOnly`). With ISO-8859-1 every format uses the same `escape`-based encoding; only the space handling
+differs.
 
 ---
 

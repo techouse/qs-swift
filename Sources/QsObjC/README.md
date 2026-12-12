@@ -107,7 +107,7 @@ o.addQueryPrefix = YES;                 // ?a=b
 o.delimiter = @";";                      // a=b;c=d
 
 // Format: RFC 3986 (default) or RFC 1738
-o.format = QsFormatRFC3986;             // or QsFormatRFC1738
+o.format = QsFormatRfc3986;             // or QsFormatRfc1738, QsFormatWhatwg
 
 // Keys/values percent-encoding control
 o.encode = YES;                         // default YES; NO passes tokens as-is

@@ -26,6 +26,9 @@
 
       #expect(FormatObjC.rfc3986.swift == .rfc3986)
       #expect(FormatObjC.rfc1738.description == "rfc1738")
+      #expect(FormatObjC.whatwg.swift == .whatwg)
+      #expect(FormatObjC.whatwg.description == "whatwg")
+      #expect(FormatObjC.whatwg.rawValue == 2)
 
       #expect(ListFormatObjC.brackets.swift == .brackets)
       #expect(ListFormatObjC.indices.description == "indices")

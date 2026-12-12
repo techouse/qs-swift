@@ -239,6 +239,14 @@
   XCTAssertEqualObjects(got, @"q=a+b");
 }
 
+- (void)test_encode_whatwg_format {
+  QsEncodeOptions* o = [self optsNoEncode];
+  o.encode = YES;
+  o.format = QsFormatWhatwg; // like URLSearchParams: space → "+", "*" kept, "~()" encoded
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ @"b c~*()" ]) options:o];
+  XCTAssertEqualObjects(got, @"a=b+c%7E*%28%29");
+}
+
 #pragma mark - 9) Comma list format round-trip flag
 
 - (void)test_encode_comma_list_roundtrip_flag {

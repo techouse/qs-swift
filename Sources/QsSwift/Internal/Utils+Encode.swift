@@ -59,10 +59,13 @@ extension QsSwift.Utils {
 
     // Fast path: if no byte needs encoding, return the original
     let allowParens = (format == .rfc1738)
+    let whatwg = (format == .whatwg)
 
+    // RFC 3986 unreserved bytes, plus `(` `)` for RFC 1738; WHATWG keeps `*` and encodes `~`.
     @inline(__always)
     func shouldPreserve(_ byte: UInt8) -> Bool {
-      isUnreserved(byte) || (allowParens && (byte == 0x28 || byte == 0x29))
+      if whatwg { return byte == 0x2A || (byte != 0x7E && isUnreserved(byte)) }
+      return isUnreserved(byte) || (allowParens && (byte == 0x28 || byte == 0x29))
     }
 
     var needsEncoding = false
@@ -77,7 +80,7 @@ extension QsSwift.Utils {
     out.reserveCapacity(str.utf8.count)  // good heuristic
 
     for byte in str.utf8 {
-      if isUnreserved(byte) || (allowParens && (byte == 0x28 || byte == 0x29)) {
+      if shouldPreserve(byte) {
         out.append(Character(UnicodeScalar(byte)))
       } else {
         out += hexTable[Int(byte)]  // your precomputed "%XX"
