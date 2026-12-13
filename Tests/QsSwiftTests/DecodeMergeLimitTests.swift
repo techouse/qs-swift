@@ -152,4 +152,78 @@ struct DecodeMergeLimitTests {
     #expect(merged["2"] as? String == "keep")
     #expect(merged.count == 5)
   }
+
+  // MARK: - Decision D9: generated-index provenance, monotonic shift, checked Int.max overflow
+
+  @Test("Decision D9: scalar shifts move canonical and generated slots while preserving explicit keys >= 2^53")
+  func decisionD9ShiftProvenanceAndExplicitPreservation() throws {
+    let maxSafe = DecodeKeys.maximumSafeArrayIndex  // 9007199254740991
+    let overflow = DecodeMap()
+    overflow.set("zero", at: 0)
+    overflow.set("edge", at: maxSafe)
+    overflow.set("kept", for: String(maxSafe + 1))  // explicit non-canonical key
+    overflow.overflowMaxIndex = maxSafe
+
+    // First scalar shift: "0" -> "1", maxSafe skips occupied explicit maxSafe+1 to maxSafe+2,
+    // and explicit key maxSafe+1 stays untouched.
+    let shiftedOnce = try #require(
+      try DecodeMerge.merge("lead1", overflow, options: .init()) as? DecodeMap
+    )
+    #expect(shiftedOnce["0"] as? String == "lead1")
+    #expect(shiftedOnce["1"] as? String == "zero")
+    #expect(shiftedOnce[String(maxSafe + 1)] as? String == "kept")
+    #expect(shiftedOnce[String(maxSafe + 2)] as? String == "edge")
+    #expect(shiftedOnce.overflowMaxIndex == maxSafe + 2)
+    #expect(shiftedOnce.generatedIndices == [maxSafe + 2])
+
+    // Second scalar shift: tracked generated slot maxSafe+2 shifts monotonically to maxSafe+3,
+    // while explicit non-canonical key maxSafe+1 remains untouched.
+    let shiftedTwice = try #require(
+      try DecodeMerge.merge("lead2", shiftedOnce, options: .init()) as? DecodeMap
+    )
+    #expect(shiftedTwice["0"] as? String == "lead2")
+    #expect(shiftedTwice["1"] as? String == "lead1")
+    #expect(shiftedTwice["2"] as? String == "zero")
+    #expect(shiftedTwice[String(maxSafe + 1)] as? String == "kept")
+    #expect(shiftedTwice[String(maxSafe + 3)] as? String == "edge")
+    #expect(shiftedTwice.overflowMaxIndex == maxSafe + 3)
+    #expect(shiftedTwice.generatedIndices == [maxSafe + 3])
+  }
+
+  @Test("Decision D9: checked arithmetic reports listLimitExceeded instead of overflowing Int.max")
+  func decisionD9CheckedIntMaxOverflow() throws {
+    let options = DecodeOptions(listLimit: 5)
+    let saturated = DecodeMap()
+    saturated.set("0", at: 0)
+    saturated.set("edge", for: String(Int.max))
+    saturated.overflowMaxIndex = Int.max
+    saturated.recordGeneratedIndex(Int.max)
+
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      _ = try DecodeMerge.merge(saturated, "extra", options: options)
+    }
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      _ = try DecodeMerge.merge("lead", saturated, options: options)
+    }
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      _ = try DecodeMerge.combine(saturated, "extra", options: options)
+    }
+    #expect(Utils.nextOverflowIndex(after: Int.max) == nil)
+    #expect(Utils.nextOverflowIndex(after: DecodeKeys.maximumSafeArrayIndex) == DecodeKeys.maximumSafeArrayIndex + 1)
+    #expect(
+      Utils.nextOverflowIndex(after: DecodeKeys.maximumSafeArrayIndex + 1) == DecodeKeys.maximumSafeArrayIndex + 2
+    )
+  }
+
+  @Test("Decision D9: bounded canonical parser accepts 0...2^53-1 and rejects leading zeros or oversized keys")
+  func decisionD9BoundedCanonicalParsing() {
+    #expect(DecodeKeys.canonicalIndex("0") == 0)
+    #expect(DecodeKeys.canonicalIndex("9007199254740991") == 9_007_199_254_740_991)
+    #expect(DecodeKeys.canonicalIndex("9007199254740992") == nil)
+    #expect(DecodeKeys.canonicalIndex("01") == nil)
+    #expect(DecodeKeys.canonicalIndex("") == nil)
+    #expect(DecodeKeys.canonicalIndex(String(repeating: "9", count: 5000)) == nil)
+    #expect(DecodeKeys.boundedCanonicalInt(String(Int.max), maxDigits: 19) == Int.max)
+    #expect(DecodeKeys.boundedCanonicalInt("9223372036854775808", maxDigits: 19) == nil)
+  }
 }

@@ -65,15 +65,16 @@ internal enum DecodeMerge {
 
       if let map = target as? DecodeMap {
         if let maxIndex = map.overflowMaxIndex {
-          let next = nextIndex(after: maxIndex)
+          let next = try nextFreeIndex(in: map, after: maxIndex, options: options)
           map.set(source, at: next)
           map.overflowMaxIndex = next
+          map.recordGeneratedIndex(next)
           return .done(map)
         }
         if options.strictMerge, let conflictMax = map.conflictMaxIndex {
           // A repeated conflict at one path appends to the container the first one built,
           // so nesting stays bounded however many conflicts the input has (qs 6.17.1).
-          let next = nextIndex(after: conflictMax)
+          let next = try nextFreeIndex(in: map, after: conflictMax, options: options)
           if options.throwOnLimitExceeded, next >= options.listLimit { throw limitError(options) }
           map.set(source, at: next)
           map.conflictMaxIndex = next
@@ -99,22 +100,14 @@ internal enum DecodeMerge {
 
     if !DecodeValue.isContainer(target) {
       if let overflow = source as? DecodeMap, let sourceMax = overflow.overflowMaxIndex {
-        // The target goes at 0. A source that already holds 0 is an appended list and shifts
-        // by one; one without 0 (`a[20]` past `listLimit`) keeps its indices (qs 6.17.2).
-        let shift = overflow.has("0")
-        let result = DecodeMap(minimumCapacity: overflow.count + 1)
-        result.set(target, at: 0)
-        for key in overflow.orderedKeys {
-          // swiftlint:disable:next force_unwrapping
-          let value = overflow[key]!
-          if let index = DecodeKeys.numericIndex(key) {
-            result.set(value, at: shift ? nextIndex(after: index) : index)
-          } else {
-            result.set(value, for: key)
-          }
-        }
-        result.overflowMaxIndex = shift ? nextIndex(after: sourceMax) : sourceMax
-        return .done(result)
+        return .done(
+          try shiftOverflowForScalar(
+            target,
+            overflow: overflow,
+            sourceMax: sourceMax,
+            options: options
+          )
+        )
       }
 
       let combined = DecodeList([target])
@@ -204,19 +197,27 @@ internal enum DecodeMerge {
     if let overflow = first as? DecodeMap, let maxIndex = overflow.overflowMaxIndex {
       if options.throwOnLimitExceeded { throw limitError(options) }
       if let other = second as? DecodeMap, other.isOverflow {
-        return appendOverflow(other, to: overflow, offset: nextIndex(after: maxIndex))
+        let (offset, ov) = maxIndex.addingReportingOverflow(1)
+        if ov { throw limitError(options) }
+        return try appendOverflow(other, to: overflow, offset: offset, options: options)
       }
-      var next = maxIndex
+      var currentMax = maxIndex
       if let list = second as? DecodeList {
         for index in 0..<list.length {
-          next = nextIndex(after: next)
-          if let value = list[index] { overflow.set(value, at: next) }
+          let next = try nextFreeIndex(in: overflow, after: currentMax, options: options)
+          if let value = list[index] {
+            overflow.set(value, at: next)
+            overflow.recordGeneratedIndex(next)
+          }
+          currentMax = next
         }
       } else {
-        next = nextIndex(after: next)
+        let next = try nextFreeIndex(in: overflow, after: currentMax, options: options)
         overflow.set(second, at: next)
+        overflow.recordGeneratedIndex(next)
+        currentMax = next
       }
-      overflow.overflowMaxIndex = next
+      overflow.overflowMaxIndex = currentMax
       return overflow
     }
 
@@ -228,7 +229,12 @@ internal enum DecodeMerge {
       } else {
         head.append(first)
       }
-      return appendOverflow(other, to: arrayToObject(head), offset: head.length)
+      return try appendOverflow(
+        other,
+        to: arrayToObject(head),
+        offset: head.length,
+        options: options
+      )
     }
 
     let result = DecodeList()
@@ -244,22 +250,6 @@ internal enum DecodeMerge {
       return overflowObject(result)
     }
     return result
-  }
-
-  /// `qs`'s `appendOverflow`: the values of an overflow map appended at `offset`, the way
-  /// `concat` spreads a list.
-  private static func appendOverflow(_ source: DecodeMap, to target: DecodeMap, offset: Int) -> DecodeMap {
-    for key in source.orderedKeys {
-      // swiftlint:disable:next force_unwrapping
-      let value = source[key]!
-      if let index = DecodeKeys.numericIndex(key) {
-        target.set(value, at: offset + index)
-      } else {
-        target.set(value, for: key)
-      }
-    }
-    target.overflowMaxIndex = offset + (source.overflowMaxIndex ?? -1)
-    return target
   }
 
   // MARK: - Helpers
@@ -292,13 +282,6 @@ internal enum DecodeMerge {
     let map = arrayToObject(list)
     map.overflowMaxIndex = list.length - 1
     return map
-  }
-
-  /// `index + 1` with JavaScript number rounding, as `qs` computes overflow indices (above
-  /// 2^53 the sum rounds, so `9007199254740992 + 1` stays `9007199254740992`).
-  @inline(__always)
-  static func nextIndex(after index: Int) -> Int {
-    Utils.nextOverflowIndex(after: index) ?? index
   }
 
   @inline(__always)

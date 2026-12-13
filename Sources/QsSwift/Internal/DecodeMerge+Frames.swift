@@ -92,6 +92,7 @@ final class MapMergeFrame: Frame {
   let source: AnyObject
   var items: [(String, Any)]
   let sourceOverflowMaxIndex: Int?
+  var sourceGeneratedIndices: Set<Int>?
   var position = 0
   var pendingKey: String?
 
@@ -99,13 +100,16 @@ final class MapMergeFrame: Frame {
     self.accumulator = accumulator
     self.source = source as AnyObject
     if let map = source as? DecodeMap {
+      map.pruneGeneratedIndices()
       // swiftlint:disable:next force_unwrapping
       self.items = map.orderedKeys.map { ($0, map[$0]!) }
       self.sourceOverflowMaxIndex = map.overflowMaxIndex
+      self.sourceGeneratedIndices = map.generatedIndices
     } else if let list = source as? DecodeList {
       // swiftlint:disable:next force_unwrapping
       self.items = list.presentIndices.map { (String($0), list[$0]!) }
       self.sourceOverflowMaxIndex = nil
+      self.sourceGeneratedIndices = nil
     } else {
       preconditionFailure("MapMergeFrame: the source must be a DecodeList or a DecodeMap")
     }
@@ -140,21 +144,29 @@ final class MapMergeFrame: Frame {
     return true
   }
 
-  /// Overflow and conflict bookkeeping after each key, as in `qs`.
+  /// Overflow and conflict bookkeeping after each key, as in `qs` (with Decision D9 cap).
   private func didStore(_ key: String) {
-    if let sourceMax = sourceOverflowMaxIndex, !accumulator.isOverflow {
-      // Continue after the highest index either side holds (qs 6.17.1), so a later value
-      // never overwrites a numeric key the target already had.
-      accumulator.overflowMaxIndex = accumulator.maxNumericIndex(atLeast: sourceMax)
+    if let sourceMax = sourceOverflowMaxIndex {
+      if !accumulator.isOverflow {
+        // Continue after the highest canonical index either side holds (qs 6.17.1, Decision D9),
+        // so a later value never overwrites a numeric key the target already had.
+        accumulator.overflowMaxIndex = accumulator.maxNumericIndex(atLeast: sourceMax)
+      } else if let current = accumulator.overflowMaxIndex, sourceMax > current {
+        accumulator.overflowMaxIndex = sourceMax
+      }
+      if let generated = sourceGeneratedIndices {
+        accumulator.unionGeneratedIndices(generated)
+        sourceGeneratedIndices = nil
+      }
     }
     if let current = accumulator.overflowMaxIndex {
       // A map merged key by key is a map past `listLimit`, not a list stand-in (qs 6.17.2).
       accumulator.isNamedOverflow = true
-      if let index = DecodeKeys.numericIndex(key), index > current {
+      if let index = DecodeKeys.canonicalIndex(key), index > current {
         accumulator.overflowMaxIndex = index
       }
     }
-    if let current = accumulator.conflictMaxIndex, let index = DecodeKeys.numericIndex(key),
+    if let current = accumulator.conflictMaxIndex, let index = DecodeKeys.canonicalIndex(key),
       index > current
     {
       accumulator.conflictMaxIndex = index
@@ -182,6 +194,8 @@ final class MapMergeFrame: Frame {
 final class OverflowMergeFrame: Frame {
   let target: DecodeMap
   let source: AnyObject
+  let sourceOverflowMaxIndex: Int?
+  let sourceGeneratedIndices: Set<Int>?
   var items: [(String, Any)]
   var position = 0
   var pendingKey: String?
@@ -189,12 +203,18 @@ final class OverflowMergeFrame: Frame {
   init(target: DecodeMap, source: Any) {
     self.target = target
     self.source = source as AnyObject
+    target.pruneGeneratedIndices()
     if let map = source as? DecodeMap {
+      map.pruneGeneratedIndices()
       // swiftlint:disable:next force_unwrapping
       self.items = map.orderedKeys.map { ($0, map[$0]!) }
+      self.sourceOverflowMaxIndex = map.overflowMaxIndex
+      self.sourceGeneratedIndices = map.generatedIndices
     } else if let list = source as? DecodeList {
       // swiftlint:disable:next force_unwrapping
       self.items = list.presentIndices.map { (String($0), list[$0]!) }
+      self.sourceOverflowMaxIndex = nil
+      self.sourceGeneratedIndices = nil
     } else {
       preconditionFailure("OverflowMergeFrame: the source must be a DecodeList or a DecodeMap")
     }
@@ -213,10 +233,15 @@ final class OverflowMergeFrame: Frame {
 
       if let existing = target[key] {
         guard DecodeValue.isObjectLike(existing), DecodeValue.isObjectLike(item) else {
-          // swiftlint:disable:next force_unwrapping
-          let next = DecodeMerge.nextIndex(after: target.overflowMaxIndex!)
+          let currentMax = target.overflowMaxIndex ?? -1
+          let next = try DecodeMerge.nextFreeIndex(
+            in: target,
+            after: currentMax,
+            options: options
+          )
           target.set(item, at: next)
           target.overflowMaxIndex = next
+          target.recordGeneratedIndex(next)
           continue
         }
         switch try DecodeMerge.begin(existing, item, options: options) {
@@ -229,9 +254,16 @@ final class OverflowMergeFrame: Frame {
         }
       } else {
         target.set(item, for: key)
-        if let index = DecodeKeys.numericIndex(key) {
+        if let index = DecodeKeys.canonicalIndex(key)
+          ?? DecodeKeys.generatedIndex(
+            key,
+            maxIndex: sourceOverflowMaxIndex,
+            generatedIndices: sourceGeneratedIndices
+          )
+        {
           // swiftlint:disable:next force_unwrapping
           if index > target.overflowMaxIndex! { target.overflowMaxIndex = index }
+          target.recordGeneratedIndex(index)
         } else {
           target.isNamedOverflow = true
         }

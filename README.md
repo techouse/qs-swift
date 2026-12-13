@@ -703,6 +703,8 @@ If you simply want to drop keys when a value is not present, prefer `Undefined()
 - Keep `depth` and `parameterLimit` reasonable for untrusted inputs (defaults are sane).
 - `allowEmptyLists`, `allowSparseLists`, and `parseLists` let you tune behavior for edge cases.
 - Use `strictNullHandling` to differentiate `nil` (no `=`) from empty string (`=`).
+- Canonical numeric array/overflow/conflict indices stop at `2^53 - 1` (`9007199254740991`, Decision D9), using checked integer arithmetic and generated-index provenance instead of reproducing JavaScript IEEE-754 overwrites at `2^53`; numeric-looking keys `>= 2^53` remain ordinary string dictionary keys.
+- Structured dictionary inputs with a canonical numeric root and trailing `[]` count nested `List` length and UTF-16 `String` length against `listLimit`, without duck-typing dictionary-owned `"length"` keys (Decision D10).
 
 ---
 

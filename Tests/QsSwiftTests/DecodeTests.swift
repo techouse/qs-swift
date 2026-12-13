@@ -649,40 +649,83 @@ struct DecodeTests {
     }
   }
 
-  @Test("numeric bracket indices follow qs JavaScript number round trips")
-  func numericBracketIndicesFollowJavaScriptNumberRoundTrips() throws {
-    for index in ["9007199254740993", String(Int.max - 1), String(Int.max)] {
-      let query = "a[\(index)]=x&a=y"
+  @Test("canonical numeric bracket indices stop at 2^53 - 1 with checked overflow arithmetic (Decision D9)")
+  func canonicalNumericBracketIndicesStopAtMaxSafeInteger() throws {
+    // Keys >= 2^53 (including 9007199254740992 and 9007199254740994) stay ordinary string
+    // dictionary keys and are never rejected by throwOnLimitExceeded.
+    for index in [
+      "9007199254740992",
+      "9007199254740993",
+      "9007199254740994",
+      String(Int.max - 1),
+      String(Int.max),
+      "99999999999999999999999999",
+    ] {
       for shouldThrow in [false, true] {
-        let decoded = try Qs.decode(
-          query,
-          options: DecodeOptions(throwOnLimitExceeded: shouldThrow)
-        )
-        let values = try #require(decoded["a"] as? [Any])
+        let opts = DecodeOptions(throwOnLimitExceeded: shouldThrow)
+        let forward = try Qs.decode("a[\(index)]=x&a=y", options: opts)
+        let values = try #require(forward["a"] as? [Any])
         let indexed = try #require(values.first as? [String: Any])
-        #expect(indexed[index] as? String == "x")
-        #expect(values[1] as? String == "y")
+        #expect(indexed[index] as? String == "x", Comment(rawValue: index))
+        #expect(values[1] as? String == "y", Comment(rawValue: index))
+
+        let reverse = try Qs.decode("a=y&a[\(index)]=x", options: opts)
+        let reverseValues = try #require(reverse["a"] as? [Any])
+        #expect(reverseValues.first as? String == "y", Comment(rawValue: index))
+        let reverseIndexed = try #require(reverseValues[1] as? [String: Any])
+        #expect(reverseIndexed[index] as? String == "x", Comment(rawValue: index))
       }
     }
 
-    let roundedAppend = try Qs.decode("a[9007199254740994]=x&a=y")
-    let roundedMap = try #require(asDictString(roundedAppend["a"]))
-    #expect(roundedMap["9007199254740994"] as? String == "x")
-    #expect(roundedMap["9007199254740996"] as? String == "y")
+    // Repeated append after 2^53: stays a plain conflict list instead of JS float64 overwrite.
+    let twoAppendAboveCap = try Qs.decode("a[9007199254740992]=x&a=y&[a]=z")
+    #expect(
+      deepEqual(
+        twoAppendAboveCap,
+        ["a": [["9007199254740992": "x"], "y", "z"] as [Any]]
+      )
+    )
 
-    let repeatedIndex = try Qs.decode("a[9007199254740992]=x&a=y")
-    let repeatedMap = try #require(asDictString(repeatedIndex["a"]))
-    #expect(repeatedMap.count == 1)
-    #expect(repeatedMap["9007199254740992"] as? String == "y")
-
-    for index in ["9007199254740992", "9007199254740994"] {
-      #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
-        _ = try Qs.decode(
-          "a[\(index)]=x&a=y",
-          options: DecodeOptions(throwOnLimitExceeded: true)
-        )
-      }
+    // 2^53 - 1 is the maximum canonical index: triggers listLimit and increments without float64 loss.
+    #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
+      _ = try Qs.decode(
+        "a[9007199254740991]=x&a=y",
+        options: DecodeOptions(throwOnLimitExceeded: true)
+      )
     }
+
+    let twoAppendAtCap = try Qs.decode("a[9007199254740991]=x&a=y&[a]=z")
+    let twoAppendMap = try #require(asDictString(twoAppendAtCap["a"]))
+    #expect(twoAppendMap.count == 3)
+    #expect(twoAppendMap["9007199254740991"] as? String == "x")
+    #expect(twoAppendMap["9007199254740992"] as? String == "y")
+    #expect(twoAppendMap["9007199254740993"] as? String == "z")
+
+    // Explicit non-canonical key at 2^53 is preserved; append skips to 2^53 + 1.
+    let explicitBeforeAppend = try Qs.decode(
+      "a[9007199254740991]=x&a[9007199254740992]=kept&a=y"
+    )
+    let explicitBeforeMap = try #require(asDictString(explicitBeforeAppend["a"]))
+    #expect(explicitBeforeMap.count == 3)
+    #expect(explicitBeforeMap["9007199254740991"] as? String == "x")
+    #expect(explicitBeforeMap["9007199254740992"] as? String == "kept")
+    #expect(explicitBeforeMap["9007199254740993"] as? String == "y")
+
+    // Explicit non-canonical key arriving after generated 2^53 merges rather than overwriting.
+    let explicitAfterAppend = try Qs.decode(
+      "a[9007199254740991]=x&a=y&a[9007199254740992]=kept"
+    )
+    #expect(
+      deepEqual(
+        explicitAfterAppend,
+        [
+          "a": [
+            "9007199254740991": "x",
+            "9007199254740992": ["y", "kept"],
+          ] as [String: Any]
+        ]
+      )
+    )
   }
 
   @Test("qs 6.17.2: list values merged into an overflowed list are appended")

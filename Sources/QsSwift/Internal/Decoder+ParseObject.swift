@@ -51,7 +51,7 @@ extension QsSwift.Decoder {
     let currentListLength: Int = {
       guard let last = chain.last, last == "[]" else { return 0 }
       let parentKey = chain.dropLast().joined()
-      guard let idx = parseJavaScriptArrayIndex(parentKey),
+      guard let idx = DecodeKeys.canonicalIndex(parentKey),
         let outer = value as? DecodeList,
         let item = outer[idx]
       else { return 0 }
@@ -120,7 +120,7 @@ extension QsSwift.Decoder {
           obj = map
         } else if root != decodedRoot,  // must have been "[0]"
           options.parseLists,
-          let idx = parseJavaScriptArrayIndex(decodedRoot)
+          let idx = DecodeKeys.canonicalIndex(decodedRoot)
         {
           if idx < options.listLimit {
             // valid bracketed numeric index ⇒ a list holding only that index
@@ -144,18 +144,6 @@ extension QsSwift.Decoder {
     }
 
     return leaf
-  }
-
-  /// Mirrors qs's `String(parseInt(root, 10)) === root` numeric-index check.
-  private static func parseJavaScriptArrayIndex(_ root: String) -> Int? {
-    guard let index = Int(root), index >= 0, String(index) == root else {
-      return nil
-    }
-    if index <= Utils.maximumSafeJavaScriptInteger { return index }
-    guard let number = Double(root), number.isFinite,
-      Utils.javascriptIntegerDescription(number) == root
-    else { return nil }
-    return index
   }
 
   @inline(__always)
