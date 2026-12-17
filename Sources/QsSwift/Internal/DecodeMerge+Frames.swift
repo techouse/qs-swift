@@ -91,8 +91,8 @@ final class MapMergeFrame: Frame {
   let accumulator: DecodeMap
   let source: AnyObject
   var items: [(String, Any)]
-  let sourceOverflowMaxIndex: Int?
-  var sourceGeneratedIndices: Set<Int>?
+  let sourceOverflowMaxIndex: Int64?
+  var sourceGeneratedIndices: Set<Int64>?
   var position = 0
   var pendingKey: String?
 
@@ -194,8 +194,8 @@ final class MapMergeFrame: Frame {
 final class OverflowMergeFrame: Frame {
   let target: DecodeMap
   let source: AnyObject
-  let sourceOverflowMaxIndex: Int?
-  let sourceGeneratedIndices: Set<Int>?
+  let sourceOverflowMaxIndex: Int64?
+  let sourceGeneratedIndices: Set<Int64>?
   var items: [(String, Any)]
   var position = 0
   var pendingKey: String?

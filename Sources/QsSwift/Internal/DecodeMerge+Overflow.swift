@@ -7,11 +7,11 @@ extension DecodeMerge {
   static func appendOverflow(
     _ source: DecodeMap,
     to target: DecodeMap,
-    offset: Int,
+    offset: Int64,
     options: DecodeOptions
   ) throws -> DecodeMap {
     source.pruneGeneratedIndices()
-    var indexed: [(Int, Any)] = []
+    var indexed: [(Int64, Any)] = []
     indexed.reserveCapacity(source.count)
     for key in source.orderedKeys {
       // swiftlint:disable:next force_unwrapping
@@ -24,7 +24,7 @@ extension DecodeMerge {
     }
     indexed.sort { $0.0 < $1.0 }
 
-    var lastAssignedDest: Int?
+    var lastAssignedDest: Int64?
     for (index, value) in indexed {
       let (rawDest, rawOverflow) = offset.addingReportingOverflow(index)
       if rawOverflow { throw limitError(options) }
@@ -63,7 +63,7 @@ extension DecodeMerge {
   static func shiftOverflowForScalar(
     _ target: Any,
     overflow: DecodeMap,
-    sourceMax: Int,
+    sourceMax: Int64,
     options: DecodeOptions
   ) throws -> DecodeMap {
     overflow.pruneGeneratedIndices()
@@ -81,7 +81,7 @@ extension DecodeMerge {
       return result
     }
 
-    var shiftable: [(Int, Int)] = []
+    var shiftable: [(Int64, Int)] = []
     var explicitKeys: Set<String> = []
     for (pos, key) in keys.enumerated() {
       if let oldIdx = DecodeKeys.canonicalIndex(key) ?? overflow.parseGeneratedIndex(key) {
@@ -96,8 +96,8 @@ extension DecodeMerge {
     if maxOverflow { throw limitError(options) }
     var resultMax = initialMax
     var destKeyByPos = [String?](repeating: nil, count: keys.count)
-    var lastAssignedDest: Int?
-    var resultGenerated: Set<Int>?
+    var lastAssignedDest: Int64?
+    var resultGenerated: Set<Int64>?
 
     for (oldIdx, pos) in shiftable {
       let start = max(oldIdx, lastAssignedDest ?? 0)
@@ -136,9 +136,9 @@ extension DecodeMerge {
   /// arithmetic, skipping any explicit key already stored in `map` (Decision D9).
   static func nextFreeIndex(
     in map: DecodeMap,
-    after maxIndex: Int,
+    after maxIndex: Int64,
     options: DecodeOptions
-  ) throws -> Int {
+  ) throws -> Int64 {
     var (next, overflow) = maxIndex.addingReportingOverflow(1)
     if overflow { throw limitError(options) }
     while map.has(String(next)) {

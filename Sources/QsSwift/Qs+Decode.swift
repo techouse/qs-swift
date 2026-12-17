@@ -265,7 +265,7 @@ extension Qs {
     // JavaScript enumerates canonical array-index keys (`0 ..< 2^32 - 1`) in ascending numeric
     // order before all other keys, matching `Object.keys(tempObj)` in Node `qs` and
     // `DecodeMap.orderedKeys`. Keep the common non-indexed path allocation-free.
-    var indexedKeys: [(Int, String)] = []
+    var indexedKeys: [(Int64, String)] = []
     for key in tmp.keys {
       if let index = DecodeKeys.arrayIndex(key) {
         indexedKeys.append((index, key))

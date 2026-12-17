@@ -55,8 +55,9 @@ internal enum DecodeMerge {
         if list.count >= options.listLimit {
           if options.throwOnLimitExceeded { throw limitError(options) }
           let overflow = arrayToObject(list)
-          overflow.set(source, at: list.length)
-          overflow.overflowMaxIndex = list.length
+          let nextIndex = Int64(list.length)
+          overflow.set(source, at: nextIndex)
+          overflow.overflowMaxIndex = nextIndex
           return .done(overflow)
         }
         list.append(source)
@@ -75,7 +76,7 @@ internal enum DecodeMerge {
           // A repeated conflict at one path appends to the container the first one built,
           // so nesting stays bounded however many conflicts the input has (qs 6.17.1).
           let next = try nextFreeIndex(in: map, after: conflictMax, options: options)
-          if options.throwOnLimitExceeded, next >= options.listLimit { throw limitError(options) }
+          if options.throwOnLimitExceeded, next >= Int64(options.listLimit) { throw limitError(options) }
           map.set(source, at: next)
           map.conflictMaxIndex = next
           return .done(map)
@@ -122,7 +123,7 @@ internal enum DecodeMerge {
       }
       if options.strictMerge, !(source is DecodeList) {
         // A conflict that starts with the scalar also appends later conflicts (qs 6.17.2).
-        combined.conflictMaxIndex = combined.length - 1
+        combined.conflictMaxIndex = Int64(combined.length - 1)
       }
       return .done(combined)
     }
@@ -142,7 +143,7 @@ internal enum DecodeMerge {
       accumulator = arrayToObject(list)
       if list.conflictMaxIndex != nil {
         // The list may have grown past its last conflict, so continue after its last index.
-        accumulator.conflictMaxIndex = list.length - 1
+        accumulator.conflictMaxIndex = Int64(list.length - 1)
       }
     } else {
       preconditionFailure("DecodeMerge: a container target must be a DecodeList or a DecodeMap")
@@ -160,7 +161,7 @@ internal enum DecodeMerge {
       }
       if let list = target as? DecodeList {
         let map = arrayToObject(list)
-        map.overflowMaxIndex = list.length - 1
+        map.overflowMaxIndex = Int64(list.length - 1)
         return map
       }
     }
@@ -232,7 +233,7 @@ internal enum DecodeMerge {
       return try appendOverflow(
         other,
         to: arrayToObject(head),
-        offset: head.length,
+        offset: Int64(head.length),
         options: options
       )
     }
@@ -261,7 +262,7 @@ internal enum DecodeMerge {
       // swiftlint:disable:next force_unwrapping
       let value = list[index]!
       if value is Undefined { continue }
-      map.set(value, at: index)
+      map.set(value, at: Int64(index))
     }
     return map
   }
@@ -280,7 +281,7 @@ internal enum DecodeMerge {
   /// `markOverflow(arrayToObject(list), list.length - 1)`.
   static func overflowObject(_ list: DecodeList) -> DecodeMap {
     let map = arrayToObject(list)
-    map.overflowMaxIndex = list.length - 1
+    map.overflowMaxIndex = Int64(list.length - 1)
     return map
   }
 

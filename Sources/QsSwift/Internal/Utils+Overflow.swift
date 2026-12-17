@@ -6,13 +6,8 @@ extension Utils {
   @usableFromInline
   internal static let overflowKey = OverflowKey()
 
-  #if _pointerBitWidth(_32)
-    @usableFromInline
-    internal static let maximumSafeJavaScriptInteger = Int.max
-  #else
-    @usableFromInline
-    internal static let maximumSafeJavaScriptInteger = 9_007_199_254_740_991
-  #endif
+  @usableFromInline
+  internal static let maximumSafeJavaScriptInteger: Int64 = 9_007_199_254_740_991
 
   @inline(__always)
   @usableFromInline
@@ -58,6 +53,15 @@ extension Utils {
   internal static func nextOverflowIndex(after index: Int) -> Int? {
     // Decision D9: advance overflow keys with exact checked integer arithmetic
     // instead of JavaScript IEEE-754 floating-point rounding above 2^53 - 1.
+    let (next, overflow) = index.addingReportingOverflow(1)
+    return overflow ? nil : next
+  }
+
+  @inline(__always)
+  @usableFromInline
+  internal static func nextOverflowIndex(after index: Int64) -> Int64? {
+    // Decision D9: advance overflow keys with exact checked 64-bit arithmetic
+    // identically across 32-bit (watchOS arm64_32) and 64-bit platforms.
     let (next, overflow) = index.addingReportingOverflow(1)
     return overflow ? nil : next
   }

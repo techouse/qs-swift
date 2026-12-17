@@ -51,7 +51,8 @@ extension QsSwift.Decoder {
     let currentListLength: Int = {
       guard let last = chain.last, last == "[]" else { return 0 }
       let parentKey = chain.dropLast().joined()
-      guard let idx = DecodeKeys.canonicalIndex(parentKey),
+      guard let idx64 = DecodeKeys.canonicalIndex(parentKey),
+        let idx = Int(exactly: idx64),
         let outer = value as? DecodeList,
         let item = outer[idx]
       else { return 0 }
@@ -122,9 +123,9 @@ extension QsSwift.Decoder {
           options.parseLists,
           let idx = DecodeKeys.canonicalIndex(decodedRoot)
         {
-          if idx < options.listLimit {
+          if idx < Int64(options.listLimit), let listIdx = Int(exactly: idx) {
             // valid bracketed numeric index ⇒ a list holding only that index
-            obj = DecodeList(index: idx, value: leaf)
+            obj = DecodeList(index: listIdx, value: leaf)
           } else {
             if options.throwOnLimitExceeded {
               throw DecodeError.listLimitExceeded(limit: options.listLimit)

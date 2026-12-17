@@ -190,14 +190,14 @@ struct DecodeMergeLimitTests {
     #expect(shiftedTwice.generatedIndices == [maxSafe + 3])
   }
 
-  @Test("Decision D9: checked arithmetic reports listLimitExceeded instead of overflowing Int.max")
+  @Test("Decision D9: checked arithmetic reports listLimitExceeded instead of overflowing Int64.max")
   func decisionD9CheckedIntMaxOverflow() throws {
     let options = DecodeOptions(listLimit: 5)
     let saturated = DecodeMap()
     saturated.set("0", at: 0)
-    saturated.set("edge", for: String(Int.max))
-    saturated.overflowMaxIndex = Int.max
-    saturated.recordGeneratedIndex(Int.max)
+    saturated.set("edge", for: String(Int64.max))
+    saturated.overflowMaxIndex = Int64.max
+    saturated.recordGeneratedIndex(Int64.max)
 
     #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
       _ = try DecodeMerge.merge(saturated, "extra", options: options)
@@ -209,21 +209,44 @@ struct DecodeMergeLimitTests {
       _ = try DecodeMerge.combine(saturated, "extra", options: options)
     }
     #expect(Utils.nextOverflowIndex(after: Int.max) == nil)
+    #expect(Utils.nextOverflowIndex(after: Int64.max) == nil)
     #expect(Utils.nextOverflowIndex(after: DecodeKeys.maximumSafeArrayIndex) == DecodeKeys.maximumSafeArrayIndex + 1)
     #expect(
       Utils.nextOverflowIndex(after: DecodeKeys.maximumSafeArrayIndex + 1) == DecodeKeys.maximumSafeArrayIndex + 2
     )
   }
 
-  @Test("Decision D9: bounded canonical parser accepts 0...2^53-1 and rejects leading zeros or oversized keys")
-  func decisionD9BoundedCanonicalParsing() {
+  @Test("Decision D9: bounded canonical parser uses Int64 bounds independently of pointer width")
+  func decisionD9BoundedCanonicalParsing() throws {
+    #expect(DecodeKeys.maximumArrayIndex == 4_294_967_294)
+    #expect(DecodeKeys.maximumSafeArrayIndex == 9_007_199_254_740_991)
     #expect(DecodeKeys.canonicalIndex("0") == 0)
+    #expect(DecodeKeys.canonicalIndex("2147483648") == 2_147_483_648)
+    #expect(DecodeKeys.canonicalIndex("4294967294") == 4_294_967_294)
     #expect(DecodeKeys.canonicalIndex("9007199254740991") == 9_007_199_254_740_991)
     #expect(DecodeKeys.canonicalIndex("9007199254740992") == nil)
     #expect(DecodeKeys.canonicalIndex("01") == nil)
     #expect(DecodeKeys.canonicalIndex("") == nil)
     #expect(DecodeKeys.canonicalIndex(String(repeating: "9", count: 5000)) == nil)
-    #expect(DecodeKeys.boundedCanonicalInt(String(Int.max), maxDigits: 19) == Int.max)
-    #expect(DecodeKeys.boundedCanonicalInt("9223372036854775808", maxDigits: 19) == nil)
+    #expect(DecodeKeys.arrayIndex("2147483648") == 2_147_483_648)
+    #expect(DecodeKeys.arrayIndex("4294967294") == 4_294_967_294)
+    #expect(DecodeKeys.arrayIndex("4294967295") == nil)
+    #expect(DecodeKeys.boundedCanonicalInt64(String(Int64.max), maxDigits: 19) == Int64.max)
+    #expect(DecodeKeys.boundedCanonicalInt64("9223372036854775808", maxDigits: 19) == nil)
+
+    // Thresholds above 32-bit Int.max (2^31 - 1) must still trigger strict limits and JS index order.
+    let strict = DecodeOptions(throwOnLimitExceeded: true)
+    #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
+      _ = try Qs.decode("a[2147483648]=x", options: strict)
+    }
+    #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
+      _ = try Qs.decode("a[9007199254740991]=x", options: strict)
+    }
+    let mid = try Qs.decode("[2147483648]=a&2147483648=b")
+    #expect(mid["2147483648"] as? [String] == ["b", "a"])
+    let upper = try Qs.decode("[4294967294]=a&4294967294=b")
+    #expect(upper["4294967294"] as? [String] == ["b", "a"])
+    let pastArrayMax = try Qs.decode("[4294967295]=a&4294967295=b")
+    #expect(pastArrayMax["4294967295"] as? [String] == ["a", "b"])
   }
 }
