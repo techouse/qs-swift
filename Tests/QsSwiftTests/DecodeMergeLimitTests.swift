@@ -284,13 +284,129 @@ struct DecodeMergeLimitTests {
     #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
       try nearMax.trySet("z", at: Int64.max, limit: 5)
     }
+  }
 
-    // Sparse materialization rejects lengths whose byte size exceeds Int.max before allocating.
-    let unrepresentableSparse = DecodeList(index: Int64(Int.max / max(MemoryLayout<Any>.stride, 1)), value: "x")
-    let root = DecodeMap()
-    root.set(unrepresentableSparse, for: "a")
+  @Test("Stage C5-R3 M3: sparse output guards contiguous array byte-size including header overhead")
+  func sparseOutputStorageSizeBoundary() throws {
+    let limit32 = Int(Int32.max)
+    let signed32Max = DecodeFinalizer.maxSparseArrayCount(
+      maxByteCount: UInt64(Int32.max),
+      maxElementCount: UInt64(Int32.max),
+      headerBytes: 16,
+      elementStride: 16
+    )
+    #expect(signed32Max == 134_217_726)
+    #expect(
+      DecodeFinalizer.canRepresentSparseArray(
+        length: 134_217_726,
+        maxByteCount: UInt64(Int32.max),
+        maxElementCount: UInt64(Int32.max),
+        headerBytes: 16,
+        elementStride: 16
+      )
+    )
+    #expect(
+      !DecodeFinalizer.canRepresentSparseArray(
+        length: 134_217_727,
+        maxByteCount: UInt64(Int32.max),
+        maxElementCount: UInt64(Int32.max),
+        headerBytes: 16,
+        elementStride: 16
+      )
+    )
+    #expect(
+      !DecodeFinalizer.canRepresentSparseArray(
+        length: 2_147_483_647,
+        maxByteCount: UInt64(Int32.max),
+        maxElementCount: UInt64(Int32.max),
+        headerBytes: 16,
+        elementStride: 16
+      )
+    )
+
+    // Unsigned 32-bit swift_allocObject header boundary: 268_435_454 * 16 + 16 = 2^32 - 16 fits;
+    // 268_435_455 * 16 + 16 = 2^32 overflows UInt32.
+    let unsigned32Max = DecodeFinalizer.maxSparseArrayCount(
+      maxByteCount: UInt64(UInt32.max),
+      maxElementCount: UInt64(Int32.max),
+      headerBytes: 16,
+      elementStride: 16
+    )
+    #expect(unsigned32Max == 268_435_454)
+    #expect(
+      DecodeFinalizer.canRepresentSparseArray(
+        length: 268_435_454,
+        maxByteCount: UInt64(UInt32.max),
+        maxElementCount: UInt64(Int32.max),
+        headerBytes: 16,
+        elementStride: 16
+      )
+    )
+    #expect(
+      !DecodeFinalizer.canRepresentSparseArray(
+        length: 268_435_455,
+        maxByteCount: UInt64(UInt32.max),
+        maxElementCount: UInt64(Int32.max),
+        headerBytes: 16,
+        elementStride: 16
+      )
+    )
+    #expect(DecodeFinalizer.canRepresentSparseArray(length: 0))
+    #expect(!DecodeFinalizer.canRepresentSparseArray(length: -1))
+    #expect(DecodeFinalizer.maxSparseArrayCount(maxByteCount: 8, headerBytes: 16, elementStride: 16) == 0)
+    #expect(DecodeFinalizer.maxSparseArrayCount(maxByteCount: 1024, headerBytes: 16, elementStride: 0) == 0)
+
+    // Host target boundary: maxSparseArrayCount() + 1 is rejected in sparse mode before reserveCapacity,
+    // while compact mode succeeds on the exact same DecodeList.
+    let hostMax = DecodeFinalizer.maxSparseArrayCount()
+    #expect(DecodeFinalizer.canRepresentSparseArray(length: hostMax))
+    #expect(!DecodeFinalizer.canRepresentSparseArray(length: hostMax + 1))
+    let unrepresentableHost = DecodeList(index: hostMax, value: "x")
+    let hostRoot = DecodeMap()
+    hostRoot.set(unrepresentableHost, for: "a")
     #expect(throws: DecodeError.listLimitExceeded(limit: limit32)) {
-      _ = try DecodeFinalizer.finalize(root, allowSparseLists: true, listLimit: limit32)
+      _ = try DecodeFinalizer.finalize(hostRoot, allowSparseLists: true, listLimit: limit32)
     }
+    let hostCompact = try DecodeFinalizer.finalize(hostRoot, allowSparseLists: false, listLimit: limit32)
+    #expect(hostCompact["a"] as? [String] == ["x"])
+
+    // Simulate the 32-bit watchOS public example ("a[2147483646]=x") and header boundary in DecodeFinalizer.
+    let watch32Example = DecodeList(index: 2_147_483_646, value: "x")
+    #expect(throws: DecodeError.listLimitExceeded(limit: limit32)) {
+      _ = try DecodeFinalizer.convert(
+        watch32Example,
+        mode: .sparseAsNull,
+        listLimit: limit32,
+        maxSparseCount: signed32Max
+      )
+    }
+    let watch32FirstOverflow = DecodeList(index: signed32Max, value: "x")
+    #expect(throws: DecodeError.listLimitExceeded(limit: limit32)) {
+      _ = try DecodeFinalizer.convert(
+        watch32FirstOverflow,
+        mode: .sparseAsNull,
+        listLimit: limit32,
+        maxSparseCount: signed32Max
+      )
+    }
+    let watch32Compact = try DecodeFinalizer.convert(
+      watch32Example,
+      mode: .compact,
+      listLimit: limit32,
+      maxSparseCount: signed32Max
+    )
+    #expect(watch32Compact as? [String] == ["x"])
+
+    // Public API compact control at 32-bit boundary and direct 32-bit sparse rejection.
+    let publicCompact = try Qs.decode("a[2147483646]=x", options: DecodeOptions(listLimit: limit32))
+    #expect(publicCompact["a"] as? [String] == ["x"])
+    #if _pointerBitWidth(_32)
+      #expect(throws: DecodeError.listLimitExceeded(limit: Int.max)) {
+        _ = try Qs.decode(
+          "a[2147483646]=x",
+          options: DecodeOptions(allowSparseLists: true, listLimit: Int.max)
+        )
+      }
+    #endif
   }
 }
