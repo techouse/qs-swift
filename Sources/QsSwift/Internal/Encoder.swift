@@ -691,9 +691,10 @@ extension QsSwift.Encoder {
         return .single(0)
       default:
         if let sort = config.sort {
-          let sortedIndices = (0..<seqList.count).sorted { first, second in
-            sort(String(first), String(second)) < 0
-          }
+          let sortedIndices = (0..<seqList.count)
+            .sorted { first, second in
+              sort(String(first), String(second)) < 0
+            }
           return .many(sortedIndices)
         }
         return .many(Array(0..<seqList.count))

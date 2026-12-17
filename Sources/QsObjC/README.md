@@ -106,7 +106,7 @@ QsEncodeOptions *o = [QsEncodeOptions new];
 o.addQueryPrefix = YES;                 // ?a=b
 o.delimiter = @";";                      // a=b;c=d
 
-// Format: RFC 3986 (default) or RFC 1738
+// Format: RFC 3986 (default), RFC 1738 or WHATWG
 o.format = QsFormatRfc3986;             // or QsFormatRfc1738, QsFormatWhatwg
 
 // Keys/values percent-encoding control
@@ -224,9 +224,15 @@ d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
 //   d.delimiter = [QsDelimiter semicolon];
 // Regex delimiters
 //   d.delimiter = [QsDelimiter commaOrSemicolon];
-
-> **Note (ISO‑8859‑1 + `interpretNumericEntities` + `comma`)**: When you explicitly use `a[]=` with `comma:YES`, a token like `a[]=1,&#9786;` decodes as a **single element** array `[@"1,☺"]` — the scalar is kept together and numeric entities are interpreted. This matches the Swift port’s semantics and avoids surprising splits when brackets specify the array.
 ```
+
+With ISO-8859-1, `interpretNumericEntities = YES` and `comma = YES`, the decoder interprets
+entities after splitting each group. For example, `a[]=1,%26%239786%3B` gives
+`@[ @[ @"1", @"☺" ] ]` under `a`. A lone surrogate or an entity above U+10FFFF becomes U+FFFD.
+
+When sending comma lists, split the raw value on literal commas before percent-decoding each item.
+For example, `a=c%2Cd,e` represents `@[ @"c,d", @"e" ]`. The bridge keeps its existing dot option
+behavior. Setting `decodeDotInKeys = YES` also enables dot paths, even when `allowDots` is `NO`.
 
 ### Error handling
 
