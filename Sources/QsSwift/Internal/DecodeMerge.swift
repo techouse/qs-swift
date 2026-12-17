@@ -55,12 +55,13 @@ internal enum DecodeMerge {
         if list.count >= options.listLimit {
           if options.throwOnLimitExceeded { throw limitError(options) }
           let overflow = arrayToObject(list)
-          let nextIndex = Int64(list.length)
+          let nextIndex = list.length
           overflow.set(source, at: nextIndex)
           overflow.overflowMaxIndex = nextIndex
+          overflow.recordGeneratedIndex(nextIndex)
           return .done(overflow)
         }
-        list.append(source)
+        try list.tryAppend(source, limit: options.listLimit)
         return .done(list)
       }
 
@@ -113,9 +114,9 @@ internal enum DecodeMerge {
 
       let combined = DecodeList([target])
       if let list = source as? DecodeList {
-        combined.appendSpreading(list)
+        try combined.tryAppendSpreading(list, limit: options.listLimit)
       } else {
-        combined.append(source)
+        try combined.tryAppend(source, limit: options.listLimit)
       }
       if combined.count > options.listLimit {
         if options.throwOnLimitExceeded { throw limitError(options) }
@@ -123,7 +124,7 @@ internal enum DecodeMerge {
       }
       if options.strictMerge, !(source is DecodeList) {
         // A conflict that starts with the scalar also appends later conflicts (qs 6.17.2).
-        combined.conflictMaxIndex = Int64(combined.length - 1)
+        combined.conflictMaxIndex = combined.length - 1
       }
       return .done(combined)
     }
@@ -143,7 +144,7 @@ internal enum DecodeMerge {
       accumulator = arrayToObject(list)
       if list.conflictMaxIndex != nil {
         // The list may have grown past its last conflict, so continue after its last index.
-        accumulator.conflictMaxIndex = Int64(list.length - 1)
+        accumulator.conflictMaxIndex = list.length - 1
       }
     } else {
       preconditionFailure("DecodeMerge: a container target must be a DecodeList or a DecodeMap")
@@ -161,7 +162,7 @@ internal enum DecodeMerge {
       }
       if let list = target as? DecodeList {
         let map = arrayToObject(list)
-        map.overflowMaxIndex = Int64(list.length - 1)
+        map.overflowMaxIndex = list.length - 1
         return map
       }
     }
@@ -179,15 +180,16 @@ internal enum DecodeMerge {
     guard firstIsOwned, let list = first as? DecodeList, !((second as? DecodeMap)?.isOverflow ?? false) else {
       return try combine(first, second, options: options)
     }
-    let addedLength = (second as? DecodeList)?.length ?? 1
-    if list.length > options.listLimit || addedLength > options.listLimit - list.length {
+    let addedLength: Int64 = (second as? DecodeList)?.length ?? 1
+    let limit = Int64(options.listLimit)
+    if list.length > limit || addedLength > limit - list.length {
       if options.throwOnLimitExceeded { throw limitError(options) }
       return try combine(first, second, options: options)
     }
     if let other = second as? DecodeList {
-      list.appendSpreading(other)
+      try list.tryAppendSpreading(other, limit: options.listLimit)
     } else {
-      list.append(second)
+      try list.tryAppend(second, limit: options.listLimit)
     }
     return list
   }
@@ -204,13 +206,32 @@ internal enum DecodeMerge {
       }
       var currentMax = maxIndex
       if let list = second as? DecodeList {
-        for index in 0..<list.length {
-          let next = try nextFreeIndex(in: overflow, after: currentMax, options: options)
-          if let value = list[index] {
-            overflow.set(value, at: next)
-            overflow.recordGeneratedIndex(next)
+        if list.length > 0 {
+          let (baseOffset, baseOverflow) = currentMax.addingReportingOverflow(1)
+          if baseOverflow { throw limitError(options) }
+          var lastAssigned: Int64?
+          for index in list.presentIndices {
+            let (rawDest, rawOverflow) = baseOffset.addingReportingOverflow(index)
+            if rawOverflow { throw limitError(options) }
+            var dest = rawDest
+            if let previous = lastAssigned, dest <= previous {
+              let (bumped, bumpOverflow) = previous.addingReportingOverflow(1)
+              if bumpOverflow { throw limitError(options) }
+              dest = bumped
+            }
+            while overflow.has(String(dest)) {
+              let (next, stepOverflow) = dest.addingReportingOverflow(1)
+              if stepOverflow { throw limitError(options) }
+              dest = next
+            }
+            // swiftlint:disable:next force_unwrapping
+            overflow.set(list[index]!, at: dest)
+            overflow.recordGeneratedIndex(dest)
+            lastAssigned = dest
           }
-          currentMax = next
+          let (expectedMax, maxOverflow) = baseOffset.addingReportingOverflow(list.length - 1)
+          if maxOverflow { throw limitError(options) }
+          currentMax = max(lastAssigned ?? expectedMax, expectedMax)
         }
       } else {
         let next = try nextFreeIndex(in: overflow, after: currentMax, options: options)
@@ -226,14 +247,14 @@ internal enum DecodeMerge {
       // An oversized group appended to an existing value is flattened after it (qs 6.17.2).
       let head = DecodeList()
       if let list = first as? DecodeList {
-        head.appendSpreading(list)
+        try head.tryAppendSpreading(list, limit: options.listLimit)
       } else {
-        head.append(first)
+        try head.tryAppend(first, limit: options.listLimit)
       }
       return try appendOverflow(
         other,
         to: arrayToObject(head),
-        offset: Int64(head.length),
+        offset: head.length,
         options: options
       )
     }
@@ -241,12 +262,12 @@ internal enum DecodeMerge {
     let result = DecodeList()
     for part in [first, second] {
       if let list = part as? DecodeList {
-        result.appendSpreading(list)
+        try result.tryAppendSpreading(list, limit: options.listLimit)
       } else {
-        result.append(part)
+        try result.tryAppend(part, limit: options.listLimit)
       }
     }
-    if result.length > options.listLimit {
+    if result.length > Int64(options.listLimit) {
       if options.throwOnLimitExceeded { throw limitError(options) }
       return overflowObject(result)
     }
@@ -262,7 +283,7 @@ internal enum DecodeMerge {
       // swiftlint:disable:next force_unwrapping
       let value = list[index]!
       if value is Undefined { continue }
-      map.set(value, at: Int64(index))
+      map.set(value, at: index)
     }
     return map
   }
@@ -271,7 +292,7 @@ internal enum DecodeMerge {
   /// `listLimit` like any other list (qs 6.17.1).
   static func limitedPair(_ first: Any, _ second: Any, options: DecodeOptions) throws -> Any {
     let pair = DecodeList([first, second])
-    if pair.length > options.listLimit {
+    if pair.length > Int64(options.listLimit) {
       if options.throwOnLimitExceeded { throw limitError(options) }
       return overflowObject(pair)
     }
@@ -281,7 +302,7 @@ internal enum DecodeMerge {
   /// `markOverflow(arrayToObject(list), list.length - 1)`.
   static func overflowObject(_ list: DecodeList) -> DecodeMap {
     let map = arrayToObject(list)
-    map.overflowMaxIndex = Int64(list.length - 1)
+    map.overflowMaxIndex = list.length - 1
     return map
   }
 

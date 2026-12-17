@@ -29,9 +29,9 @@ class Frame {
 final class ListMergeFrame: Frame {
   let target: DecodeList
   let source: DecodeList
-  var items: [(Int, Any)]
+  var items: [(Int64, Any)]
   var position = 0
-  var pendingIndex: Int?
+  var pendingIndex: Int64?
 
   init(target: DecodeList, source: DecodeList) {
     self.target = target
@@ -47,7 +47,7 @@ final class ListMergeFrame: Frame {
 
   override func resume(with completed: inout Any?, stack: inout [Frame], options: DecodeOptions) throws -> Bool {
     if let index = pendingIndex, let merged = completed {
-      target.set(merged, at: index)
+      try target.trySet(merged, at: index, limit: options.listLimit)
       pendingIndex = nil
       completed = nil
     }
@@ -57,16 +57,16 @@ final class ListMergeFrame: Frame {
       position += 1
 
       guard let existing = target[index] else {
-        target.set(item, at: index)
+        try target.trySet(item, at: index, limit: options.listLimit)
         continue
       }
       guard DecodeValue.isObjectLike(existing), DecodeValue.isObjectLike(item) else {
-        target.append(item)
+        try target.tryAppend(item, limit: options.listLimit)
         continue
       }
       switch try DecodeMerge.begin(existing, item, options: options) {
       case .done(let merged):
-        target.set(merged, at: index)
+        try target.trySet(merged, at: index, limit: options.listLimit)
       case .descend(let child):
         pendingIndex = index
         stack.append(child)

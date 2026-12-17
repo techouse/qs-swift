@@ -11,13 +11,23 @@ import Foundation
 internal enum DecodeFinalizer {
   static func finalize(_ root: DecodeMap, allowSparseLists: Bool) -> [String: Any] {
     // swiftlint:disable:next force_cast
-    convert(root, mode: allowSparseLists ? .sparseAsNull : .compact) as! [String: Any]
+    (try? convert(root, mode: allowSparseLists ? .sparseAsNull : .compact, listLimit: Int.max)) as! [String: Any]
+  }
+
+  static func finalize(
+    _ root: DecodeMap,
+    allowSparseLists: Bool,
+    listLimit: Int
+  ) throws -> [String: Any] {
+    // swiftlint:disable:next force_cast
+    try convert(root, mode: allowSparseLists ? .sparseAsNull : .compact, listLimit: listLimit) as! [String: Any]
   }
 
   /// Converts one decoded value, keeping holes as `Undefined` placeholders. Used by internal
   /// helpers whose callers inspect a single fragment.
   static func uncompacted(_ value: Any) -> Any {
-    convert(value, mode: .holesAsUndefined)
+    // swiftlint:disable:next force_try
+    try! convert(value, mode: .holesAsUndefined, listLimit: Int.max)
   }
 
   enum Mode {
@@ -26,7 +36,7 @@ internal enum DecodeFinalizer {
     case holesAsUndefined
   }
 
-  static func convert(_ value: Any, mode: Mode) -> Any {
+  static func convert(_ value: Any, mode: Mode, listLimit: Int = Int.max) throws -> Any {
     guard value is DecodeMap || value is DecodeList else { return value }
 
     var converted: [ObjectIdentifier: Any] = [:]
@@ -76,8 +86,11 @@ internal enum DecodeFinalizer {
             array.append(resolve(child))
           }
         case .sparseAsNull, .holesAsUndefined:
+          guard let denseLength = Int(exactly: list.length) else {
+            throw DecodeError.listLimitExceeded(limit: listLimit)
+          }
           let hole: Any = mode == .sparseAsNull ? NSNull() : Undefined.instance
-          array.reserveCapacity(list.length)
+          array.reserveCapacity(denseLength)
           for index in 0..<list.length {
             guard let child = list[index] else {
               array.append(hole)

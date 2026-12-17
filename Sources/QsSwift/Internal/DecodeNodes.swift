@@ -17,9 +17,9 @@ import OrderedCollections
 @usableFromInline
 internal final class DecodeList {
   /// Present elements, by index. An index with no entry is a hole.
-  private(set) var elements: [Int: Any]
+  private(set) var elements: [Int64: Any]
   /// One past the highest index ever written (JavaScript `length`).
-  private(set) var length: Int
+  private(set) var length: Int64
   /// Set when this list is the pair a `strictMerge` conflict produced: the index of the last
   /// conflicting value, so further conflicts at the same path append instead of nesting.
   var conflictMaxIndex: Int64?
@@ -32,8 +32,8 @@ internal final class DecodeList {
 
   /// A dense list holding `values` at indices `0..<values.count`.
   init<S: Sequence>(_ values: S) where S.Element == Any {
-    var storage: [Int: Any] = [:]
-    var index = 0
+    var storage: [Int64: Any] = [:]
+    var index: Int64 = 0
     for value in values {
       storage[index] = value
       index += 1
@@ -43,7 +43,7 @@ internal final class DecodeList {
   }
 
   /// A list that only holds `value` at `index` (`a[index]=value`).
-  init(index: Int, value: Any) {
+  init(index: Int64, value: Any) {
     elements = [index: value]
     length = index + 1
   }
@@ -52,18 +52,27 @@ internal final class DecodeList {
   var count: Int { elements.count }
 
   @inline(__always)
-  func has(_ index: Int) -> Bool { elements[index] != nil }
+  func has(_ index: Int64) -> Bool { elements[index] != nil }
 
   @inline(__always)
-  subscript(index: Int) -> Any? {
-    elements[index]
-  }
+  subscript(index: Int64) -> Any? { elements[index] }
 
   /// Stores `value` at `index`, growing `length` if needed.
   @inline(__always)
-  func set(_ value: Any, at index: Int) {
+  func set(_ value: Any, at index: Int64) {
     elements[index] = value
     if index >= length { length = index + 1 }
+  }
+
+  /// Stores `value` at `index`, throwing `listLimitExceeded` on `Int64` length overflow.
+  @inline(__always)
+  func trySet(_ value: Any, at index: Int64, limit: Int) throws {
+    if index >= length {
+      let (nextLength, overflow) = index.addingReportingOverflow(1)
+      if overflow { throw DecodeError.listLimitExceeded(limit: limit) }
+      length = nextLength
+    }
+    elements[index] = value
   }
 
   /// Appends after the last index (JavaScript `arr[arr.length] = value`).
@@ -73,21 +82,31 @@ internal final class DecodeList {
     length += 1
   }
 
-  /// Appends every slot of `other`, keeping its holes (JavaScript `concat`).
-  func appendSpreading(_ other: DecodeList) {
+  /// Appends after the last index using checked `Int64` arithmetic.
+  @inline(__always)
+  func tryAppend(_ value: Any, limit: Int) throws {
+    let (nextLength, overflow) = length.addingReportingOverflow(1)
+    if overflow { throw DecodeError.listLimitExceeded(limit: limit) }
+    elements[length] = value
+    length = nextLength
+  }
+
+  /// Appends every slot of `other`, keeping holes, using checked `Int64` arithmetic.
+  func tryAppendSpreading(_ other: DecodeList, limit: Int) throws {
     let offset = length
+    let (nextLength, lengthOverflow) = offset.addingReportingOverflow(other.length)
+    if lengthOverflow { throw DecodeError.listLimitExceeded(limit: limit) }
     for (index, value) in other.elements {
-      elements[offset + index] = value
+      let (dest, indexOverflow) = offset.addingReportingOverflow(index)
+      if indexOverflow { throw DecodeError.listLimitExceeded(limit: limit) }
+      elements[dest] = value
     }
-    length = offset + other.length
+    length = nextLength
   }
 
   /// Indices of present elements in ascending order (the order JavaScript visits them).
-  var presentIndices: [Int] {
-    if elements.count == length {
-      return Array(0..<length)
-    }
-    return elements.keys.sorted()
+  var presentIndices: [Int64] {
+    Int64(elements.count) == length ? Array(0..<length) : elements.keys.sorted()
   }
 
   /// Drops every element, so releasing a deep graph never recurses.

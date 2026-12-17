@@ -51,13 +51,12 @@ extension QsSwift.Decoder {
     let currentListLength: Int = {
       guard let last = chain.last, last == "[]" else { return 0 }
       let parentKey = chain.dropLast().joined()
-      guard let idx64 = DecodeKeys.canonicalIndex(parentKey),
-        let idx = Int(exactly: idx64),
+      guard let idx = DecodeKeys.canonicalIndex(parentKey),
         let outer = value as? DecodeList,
         let item = outer[idx]
       else { return 0 }
       if let inner = item as? DecodeList {
-        return inner.length
+        return Int(clamping: inner.length)
       }
       if let str = item as? String {
         return str.utf16.count
@@ -75,7 +74,7 @@ extension QsSwift.Decoder {
       )
     // A comma split of object input past `listLimit` overflows like any other list (qs 6.17.2).
     if !valuesParsed, value is String, let list = leaf as? DecodeList,
-      list.length > options.listLimit
+      list.length > Int64(options.listLimit)
     {
       leaf = try DecodeMerge.combine(DecodeList(), list, options: options)
     }
@@ -123,9 +122,9 @@ extension QsSwift.Decoder {
           options.parseLists,
           let idx = DecodeKeys.canonicalIndex(decodedRoot)
         {
-          if idx < Int64(options.listLimit), let listIdx = Int(exactly: idx) {
+          if idx < Int64(options.listLimit) {
             // valid bracketed numeric index ⇒ a list holding only that index
-            obj = DecodeList(index: listIdx, value: leaf)
+            obj = DecodeList(index: idx, value: leaf)
           } else {
             if options.throwOnLimitExceeded {
               throw DecodeError.listLimitExceeded(limit: options.listLimit)

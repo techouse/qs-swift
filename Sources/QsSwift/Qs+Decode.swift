@@ -289,7 +289,11 @@ extension Qs {
       }
     }
 
-    return DecodeFinalizer.finalize(root, allowSparseLists: options.allowSparseLists)
+    return try DecodeFinalizer.finalize(
+      root,
+      allowSparseLists: options.allowSparseLists,
+      listLimit: options.listLimit
+    )
   }
 
   @usableFromInline

@@ -249,4 +249,40 @@ struct DecodeMergeLimitTests {
     let pastArrayMax = try Qs.decode("[4294967295]=a&4294967295=b")
     #expect(pastArrayMax["4294967295"] as? [String] == ["a", "b"])
   }
+
+  @Test("Stage C5-R2 M2: sparse DecodeList growth stays in checked Int64 across 32-bit Int.max")
+  func sparseDecodeListGrowthAcross32BitBoundary() throws {
+    let limit32 = Int(Int32.max)  // 2_147_483_647
+    let options = DecodeOptions(listLimit: limit32)
+
+    // Both scalar orders and list-collision append must grow past 2^31 - 1 in Int64 without trapping.
+    let trailingScalar = try Qs.decode("a[2147483646]=x&a=y", options: options)
+    #expect(trailingScalar["a"] as? [String] == ["x", "y"])
+
+    let leadingScalar = try Qs.decode("a=y&a[2147483646]=x", options: options)
+    #expect(leadingScalar["a"] as? [String] == ["y", "x"])
+
+    let collidingIndex = try Qs.decode("a[2147483646]=x&[a][2147483646]=y", options: options)
+    #expect(collidingIndex["a"] as? [String] == ["x", "y"])
+
+    // Adjacent controls below and at limit32.
+    let below = try Qs.decode("a[2147483645]=x&a=y", options: options)
+    #expect(below["a"] as? [String] == ["x", "y"])
+    let atLimit = try Qs.decode("a[2147483647]=x&a=y", options: options)
+    #expect(atLimit["a"] as? [String: String] == ["2147483647": "x", "2147483648": "y"])
+
+    // Checked Int64 overflow on DecodeList helpers reports listLimitExceeded instead of trapping.
+    let nearMax = DecodeList(index: Int64.max - 1, value: "x")
+    #expect(nearMax.length == Int64.max)
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      try nearMax.tryAppend("y", limit: 5)
+    }
+    let lead = DecodeList(["y" as Any])
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      try lead.tryAppendSpreading(nearMax, limit: 5)
+    }
+    #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
+      try nearMax.trySet("z", at: Int64.max, limit: 5)
+    }
+  }
 }

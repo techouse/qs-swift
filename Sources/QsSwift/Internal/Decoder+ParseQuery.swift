@@ -132,7 +132,7 @@ extension QsSwift.Decoder {
         // value is combined with counts, not one that `duplicates` keeps or replaces.
         let currentLen: Int = {
           guard options.duplicates == .combine || hadBracketedEmpty else { return 0 }
-          return (obj[key] as? DecodeList)?.length ?? 0
+          return Int(clamping: (obj[key] as? DecodeList)?.length ?? 0)
         }()
 
         let parsed = try parseListValue(
@@ -171,7 +171,7 @@ extension QsSwift.Decoder {
       // Match qs ordering: numeric-entity interpretation may collapse a comma
       // list to a scalar before the soft list limit is applied. Bracketed
       // comma groups are wrapped first, so each group counts as one element.
-      if options.comma, let list = value as? DecodeList, list.length > options.listLimit {
+      if options.comma, let list = value as? DecodeList, list.length > Int64(options.listLimit) {
         value = try DecodeMerge.combine(DecodeList(), list, options: options)
       }
 
