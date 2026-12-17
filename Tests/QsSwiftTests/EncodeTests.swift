@@ -14,6 +14,12 @@ import OrderedCollections
 #endif
 
 struct EncodeTests {
+  /// Splits an `&`-delimited query string into sorted segments, preserving duplicate counts,
+  /// for tests that pass unordered Swift `Dictionary` literals with `encode: false`.
+  private func sortedPairs(_ query: String) -> [Substring] {
+    query.split(separator: "&", omittingEmptySubsequences: false).sorted()
+  }
+
   @Test("qs 6.16: dotted top-level leaves respect key encoding modes")
   func qs6160_dottedRootLeaves() throws {
     let input = ["a.b": "c"]
@@ -1093,32 +1099,36 @@ struct EncodeTests {
   func testEncodesCommaAndEmptyNonListValues() async throws {
     // encode=false (no percent-encoding)
     #expect(
-      try Qs.encode(
-        ["a": ",", "b": "", "c": "c,d%"],
-        options: EncodeOptions(listFormat: .indices, encode: false)
-      )
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(
+          ["a": ",", "b": "", "c": "c,d%"],
+          options: EncodeOptions(listFormat: .indices, encode: false)
+        )
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(
-        ["a": ",", "b": "", "c": "c,d%"],
-        options: EncodeOptions(listFormat: .brackets, encode: false)
-      )
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(
+          ["a": ",", "b": "", "c": "c,d%"],
+          options: EncodeOptions(listFormat: .brackets, encode: false)
+        )
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(
-        ["a": ",", "b": "", "c": "c,d%"],
-        options: EncodeOptions(listFormat: .comma, encode: false)
-      )
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(
+          ["a": ",", "b": "", "c": "c,d%"],
+          options: EncodeOptions(listFormat: .comma, encode: false)
+        )
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(
-        ["a": ",", "b": "", "c": "c,d%"],
-        options: EncodeOptions(listFormat: .repeatKey, encode: false)
-      )
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(
+          ["a": ",", "b": "", "c": "c,d%"],
+          options: EncodeOptions(listFormat: .repeatKey, encode: false)
+        )
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
 
     // encode=true (values encoded)
@@ -1472,7 +1482,10 @@ struct EncodeTests {
       "b": [NSNull()] as [Any],
       "c": "c",
     ]
-    #expect(try Qs.encode(data, options: EncodeOptions(encode: false)) == "b[0]=&c=c")
+    #expect(
+      sortedPairs(try Qs.encode(data, options: EncodeOptions(encode: false)))
+        == sortedPairs("b[0]=&c=c")
+    )
   }
 
   @Test("encode - empty list across formats: listFormat default variants")
@@ -1485,30 +1498,32 @@ struct EncodeTests {
 
     // INDICES
     #expect(
-      try Qs.encode(data, options: EncodeOptions(listFormat: .indices, encode: false))
-        == "b[0]=&c=c"
+      sortedPairs(try Qs.encode(data, options: EncodeOptions(listFormat: .indices, encode: false)))
+        == sortedPairs("b[0]=&c=c")
     )
     // BRACKETS
     #expect(
-      try Qs.encode(data, options: EncodeOptions(listFormat: .brackets, encode: false))
-        == "b[]=&c=c"
+      sortedPairs(try Qs.encode(data, options: EncodeOptions(listFormat: .brackets, encode: false)))
+        == sortedPairs("b[]=&c=c")
     )
     // REPEAT
     #expect(
-      try Qs.encode(data, options: EncodeOptions(listFormat: .repeatKey, encode: false))
-        == "b=&c=c"
+      sortedPairs(try Qs.encode(data, options: EncodeOptions(listFormat: .repeatKey, encode: false)))
+        == sortedPairs("b=&c=c")
     )
     // COMMA
     #expect(
-      try Qs.encode(data, options: EncodeOptions(listFormat: .comma, encode: false))
-        == "b=&c=c"
+      sortedPairs(try Qs.encode(data, options: EncodeOptions(listFormat: .comma, encode: false)))
+        == sortedPairs("b=&c=c")
     )
     // COMMA + roundTrip (single-item list -> brackets semantics)
     #expect(
-      try Qs.encode(
-        data,
-        options: EncodeOptions(listFormat: .comma, encode: false, commaRoundTrip: true)
-      ) == "b[]=&c=c"
+      sortedPairs(
+        try Qs.encode(
+          data,
+          options: EncodeOptions(listFormat: .comma, encode: false, commaRoundTrip: true)
+        )
+      ) == sortedPairs("b[]=&c=c")
     )
   }
 
@@ -1522,48 +1537,56 @@ struct EncodeTests {
 
     // BRACKETS
     #expect(
-      try Qs.encode(
-        data,
-        options: EncodeOptions(
-          listFormat: .brackets,
-          encode: false,
-          strictNullHandling: true
+      sortedPairs(
+        try Qs.encode(
+          data,
+          options: EncodeOptions(
+            listFormat: .brackets,
+            encode: false,
+            strictNullHandling: true
+          )
         )
-      ) == "b[]&c=c"
+      ) == sortedPairs("b[]&c=c")
     )
     // REPEAT
     #expect(
-      try Qs.encode(
-        data,
-        options: EncodeOptions(
-          listFormat: .repeatKey,
-          encode: false,
-          strictNullHandling: true
+      sortedPairs(
+        try Qs.encode(
+          data,
+          options: EncodeOptions(
+            listFormat: .repeatKey,
+            encode: false,
+            strictNullHandling: true
+          )
         )
-      ) == "b&c=c"
+      ) == sortedPairs("b&c=c")
     )
     // COMMA
     #expect(
-      try Qs.encode(
-        data,
-        options: EncodeOptions(
-          listFormat: .comma,
-          encode: false,
-          strictNullHandling: true
+      sortedPairs(
+        try Qs.encode(
+          data,
+          options: EncodeOptions(
+            listFormat: .comma,
+            encode: false,
+            strictNullHandling: true
+          )
         )
-      ) == "b&c=c"
+      ) == sortedPairs("b&c=c")
     )
     // COMMA + roundTrip
     #expect(
-      try Qs.encode(
-        data,
-        options: EncodeOptions(
-          listFormat: .comma,
-          encode: false,
-          strictNullHandling: true,
-          commaRoundTrip: true
+      sortedPairs(
+        try Qs.encode(
+          data,
+          options: EncodeOptions(
+            listFormat: .comma,
+            encode: false,
+            strictNullHandling: true,
+            commaRoundTrip: true
+          )
         )
-      ) == "b[]&c=c"
+      ) == sortedPairs("b[]&c=c")
     )
   }
 
@@ -1797,11 +1820,12 @@ struct EncodeTests {
     #expect(try Qs.encode(["a": "b"], options: EncodeOptions(encode: false)) == "a=b")
     #expect(try Qs.encode(["a": ["b": "c"]], options: EncodeOptions(encode: false)) == "a[b]=c")
     #expect(
-      try Qs.encode(
-        ["a": "b", "c": NSNull()],
-        options: EncodeOptions(encode: false, strictNullHandling: true)
-      )
-        == "a=b&c"
+      sortedPairs(
+        try Qs.encode(
+          ["a": "b", "c": NSNull()],
+          options: EncodeOptions(encode: false, strictNullHandling: true)
+        )
+      ) == sortedPairs("a=b&c")
     )
   }
 
@@ -2305,39 +2329,45 @@ struct EncodeTests {
     let obj: [String: Any] = ["a": ["b": ["c": "d", "e": "f"]]]
     let withList: [String: Any] = ["a": ["b": [["c": "d", "e": "f"]]]]
 
-    #expect(try Qs.encode(obj, options: EncodeOptions(encode: false)) == "a[b][c]=d&a[b][e]=f")
     #expect(
-      try Qs.encode(obj, options: EncodeOptions(listFormat: .brackets, encode: false))
-        == "a[b][c]=d&a[b][e]=f"
+      sortedPairs(try Qs.encode(obj, options: EncodeOptions(encode: false)))
+        == sortedPairs("a[b][c]=d&a[b][e]=f")
     )
     #expect(
-      try Qs.encode(obj, options: EncodeOptions(listFormat: .indices, encode: false))
-        == "a[b][c]=d&a[b][e]=f"
+      sortedPairs(try Qs.encode(obj, options: EncodeOptions(listFormat: .brackets, encode: false)))
+        == sortedPairs("a[b][c]=d&a[b][e]=f")
     )
     #expect(
-      try Qs.encode(obj, options: EncodeOptions(listFormat: .repeatKey, encode: false))
-        == "a[b][c]=d&a[b][e]=f"
+      sortedPairs(try Qs.encode(obj, options: EncodeOptions(listFormat: .indices, encode: false)))
+        == sortedPairs("a[b][c]=d&a[b][e]=f")
     )
     #expect(
-      try Qs.encode(obj, options: EncodeOptions(listFormat: .comma, encode: false))
-        == "a[b][c]=d&a[b][e]=f"
+      sortedPairs(try Qs.encode(obj, options: EncodeOptions(listFormat: .repeatKey, encode: false)))
+        == sortedPairs("a[b][c]=d&a[b][e]=f")
+    )
+    #expect(
+      sortedPairs(try Qs.encode(obj, options: EncodeOptions(listFormat: .comma, encode: false)))
+        == sortedPairs("a[b][c]=d&a[b][e]=f")
     )
 
     #expect(
-      try Qs.encode(withList, options: EncodeOptions(encode: false))
-        == "a[b][0][c]=d&a[b][0][e]=f"
+      sortedPairs(try Qs.encode(withList, options: EncodeOptions(encode: false)))
+        == sortedPairs("a[b][0][c]=d&a[b][0][e]=f")
     )
     #expect(
-      try Qs.encode(withList, options: EncodeOptions(listFormat: .brackets, encode: false))
-        == "a[b][][c]=d&a[b][][e]=f"
+      sortedPairs(
+        try Qs.encode(withList, options: EncodeOptions(listFormat: .brackets, encode: false))
+      ) == sortedPairs("a[b][][c]=d&a[b][][e]=f")
     )
     #expect(
-      try Qs.encode(withList, options: EncodeOptions(listFormat: .indices, encode: false))
-        == "a[b][0][c]=d&a[b][0][e]=f"
+      sortedPairs(
+        try Qs.encode(withList, options: EncodeOptions(listFormat: .indices, encode: false))
+      ) == sortedPairs("a[b][0][c]=d&a[b][0][e]=f")
     )
     #expect(
-      try Qs.encode(withList, options: EncodeOptions(listFormat: .repeatKey, encode: false))
-        == "a[b][c]=d&a[b][e]=f"
+      sortedPairs(
+        try Qs.encode(withList, options: EncodeOptions(listFormat: .repeatKey, encode: false))
+      ) == sortedPairs("a[b][c]=d&a[b][e]=f")
     )
   }
 
@@ -2495,8 +2525,8 @@ struct EncodeTests {
         == "[][0]=2&[][1]=3"
     )
     #expect(
-      try Qs.encode(["": ["": [2, 3], "a": 2]], options: EncodeOptions(encode: false))
-        == "[][0]=2&[][1]=3&[a]=2"
+      sortedPairs(try Qs.encode(["": ["": [2, 3], "a": 2]], options: EncodeOptions(encode: false)))
+        == sortedPairs("[][0]=2&[][1]=3&[a]=2")
     )
     #expect(
       try Qs.encode(
@@ -2506,11 +2536,12 @@ struct EncodeTests {
         == "[][0]=2&[][1]=3"
     )
     #expect(
-      try Qs.encode(
-        ["": ["": [2, 3], "a": 2]],
-        options: EncodeOptions(listFormat: .indices, encode: false)
-      )
-        == "[][0]=2&[][1]=3&[a]=2"
+      sortedPairs(
+        try Qs.encode(
+          ["": ["": [2, 3], "a": 2]],
+          options: EncodeOptions(listFormat: .indices, encode: false)
+        )
+      ) == sortedPairs("[][0]=2&[][1]=3&[a]=2")
     )
   }
 
@@ -3325,20 +3356,22 @@ struct EncodeTests {
   func testEncoding_StringifyCommaAndEmptyNonArrayValues() async throws {
     let value: [String: Any] = ["a": ",", "b": "", "c": "c,d%"]
     #expect(
-      try Qs.encode(value, options: EncodeOptions(listFormat: .indices, encode: false))
-        == "a=,&b=&c=c,d%"
+      sortedPairs(try Qs.encode(value, options: EncodeOptions(listFormat: .indices, encode: false)))
+        == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(value, options: EncodeOptions(listFormat: .brackets, encode: false))
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(value, options: EncodeOptions(listFormat: .brackets, encode: false))
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(value, options: EncodeOptions(listFormat: .comma, encode: false))
-        == "a=,&b=&c=c,d%"
+      sortedPairs(try Qs.encode(value, options: EncodeOptions(listFormat: .comma, encode: false)))
+        == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
-      try Qs.encode(value, options: EncodeOptions(listFormat: .repeatKey, encode: false))
-        == "a=,&b=&c=c,d%"
+      sortedPairs(
+        try Qs.encode(value, options: EncodeOptions(listFormat: .repeatKey, encode: false))
+      ) == sortedPairs("a=,&b=&c=c,d%")
     )
     #expect(
       try Qs.encode(value, options: EncodeOptions(encodeValuesOnly: true))
@@ -4215,21 +4248,30 @@ struct EncodeTests {
         withEmptyKeys,
         options: EncodeOptions(listFormat: .indices, encode: false)
       )
-      #expect(outIndices == (stringifyOutput["indices"] ?? ""), "\(label) (indices)")
+      #expect(
+        sortedPairs(outIndices) == sortedPairs(stringifyOutput["indices"] ?? ""),
+        "\(label) (indices)"
+      )
 
       // brackets
       let outBrackets = try Qs.encode(
         withEmptyKeys,
         options: EncodeOptions(listFormat: .brackets, encode: false)
       )
-      #expect(outBrackets == (stringifyOutput["brackets"] ?? ""), "\(label) (brackets)")
+      #expect(
+        sortedPairs(outBrackets) == sortedPairs(stringifyOutput["brackets"] ?? ""),
+        "\(label) (brackets)"
+      )
 
       // repeat
       let outRepeat = try Qs.encode(
         withEmptyKeys,
         options: EncodeOptions(listFormat: .repeatKey, encode: false)
       )
-      #expect(outRepeat == (stringifyOutput["repeat"] ?? ""), "\(label) (repeat)")
+      #expect(
+        sortedPairs(outRepeat) == sortedPairs(stringifyOutput["repeat"] ?? ""),
+        "\(label) (repeat)"
+      )
     }
   }
 
