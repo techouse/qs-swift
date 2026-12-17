@@ -237,7 +237,11 @@ internal final class DecodeMap {
 
 internal enum DecodeKeys {
   /// JavaScript array indices are `0 ..< 2^32 - 1`; only those keys sort numerically.
-  static let maximumArrayIndex = 4_294_967_294
+  #if _pointerBitWidth(_32)
+    static let maximumArrayIndex = Int.max
+  #else
+    static let maximumArrayIndex = 4_294_967_294
+  #endif
 
   /// Maximum canonical numeric array/overflow/conflict index (`2^53 - 1`, Decision D9).
   static let maximumSafeArrayIndex = Utils.maximumSafeJavaScriptInteger
@@ -263,12 +267,14 @@ internal enum DecodeKeys {
     guard let first = iter.next(), first >= 0x30, first <= 0x39 else { return nil }
     if count == 1 { return Int(first - 0x30) }
     if first == 0x30 { return nil }
-    var value = Int(first - 0x30)
+    var value: Int64 = Int64(first - 0x30)
+    let limit = Int64(maximumSafeArrayIndex)
     while let byte = iter.next() {
       guard byte >= 0x30, byte <= 0x39 else { return nil }
-      value = value * 10 + Int(byte - 0x30)
+      value = value * 10 + Int64(byte - 0x30)
+      if value > limit { return nil }
     }
-    return value <= maximumSafeArrayIndex ? value : nil
+    return Int(value)
   }
 
   /// Decimal digit count of a non-negative integer (0 has 1 digit).

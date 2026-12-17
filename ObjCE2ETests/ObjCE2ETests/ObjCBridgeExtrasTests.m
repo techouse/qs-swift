@@ -204,6 +204,19 @@
   XCTAssertEqualObjects(result[@"a"], (@{ @"0" : @"A", @"1" : @"x", @"2" : @"B", @"3" : @"C" }));
 }
 
+- (void)test_decode_root_bracket_numeric_key_collisions_match_node {
+  NSError* error = nil;
+  NSDictionary* merged = [Qs decode:@"[]=a&[]=b&1=c" options:nil error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(merged, (@{ @"0" : @"a", @"1" : @[ @"c", @"b" ] }));
+
+  QsDecodeOptions* legacy = [QsDecodeOptions new];
+  legacy.strictMerge = NO;
+  NSDictionary* structOrder = [Qs decode:@"[][x]=1&0=y" options:legacy error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(structOrder, (@{ @"0" : @[ @"y", @ { @"x" : @"1" } ] }));
+}
+
 - (void)test_decode_qs_6_15_3_cumulative_list_limits {
   QsDecodeOptions* strict = [[QsDecodeOptions alloc] init];
   strict.comma = YES;

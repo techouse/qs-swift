@@ -26,7 +26,8 @@ extension Qs {
   ///            or `[AnyHashable: Any]`). Non-string keys are stringified.
   ///   - options: Decoder settings (limits, charset, list parsing rules, etc).
   ///
-  /// - Returns: A plain `[String: Any]`. Insertion order of parsed keys is preserved.
+  /// - Returns: A plain `[String: Any]` (an unordered Swift dictionary; use `OrderedDictionary`
+  ///   inputs with `Qs.encode` when output key order matters).
   ///
   /// - Throws:
   ///   - An `NSError(domain: DecodeError.errorDomain)` if `input` has an unsupported type.
@@ -231,8 +232,8 @@ extension Qs {
       for value in tmp.values { DecodeFinalizer.dismantle(value) }
     }
 
-    for (key, value) in tmp {
-      if key.isEmpty { continue }
+    func processEntry(_ key: String, _ value: Any) throws {
+      if key.isEmpty { return }
 
       // A key without structure is stored as-is (merged with an earlier value under the
       // same name), exactly as parsing it into `{key: value}` and merging would.
@@ -245,7 +246,7 @@ extension Qs {
         } else {
           root.set(value, for: key)
         }
-        continue
+        return
       }
 
       guard
@@ -255,10 +256,37 @@ extension Qs {
           options: options,
           valuesParsed: decodeFromString
         )
-      else { continue }
+      else { return }
 
       // Merging a fragment into a map always merges in place.
       _ = try DecodeMerge.merge(root, parsed, options: options)
+    }
+
+    // JavaScript enumerates canonical array-index keys (`0 ..< 2^32 - 1`) in ascending numeric
+    // order before all other keys, matching `Object.keys(tempObj)` in Node `qs` and
+    // `DecodeMap.orderedKeys`. Keep the common non-indexed path allocation-free.
+    var indexedKeys: [(Int, String)] = []
+    for key in tmp.keys {
+      if let index = DecodeKeys.arrayIndex(key) {
+        indexedKeys.append((index, key))
+      }
+    }
+    if indexedKeys.isEmpty {
+      for (key, value) in tmp {
+        try processEntry(key, value)
+      }
+    } else {
+      if indexedKeys.count > 1 {
+        indexedKeys.sort { $0.0 < $1.0 }
+      }
+      for (_, key) in indexedKeys {
+        if let value = tmp[key] {
+          try processEntry(key, value)
+        }
+      }
+      for (key, value) in tmp where DecodeKeys.arrayIndex(key) == nil {
+        try processEntry(key, value)
+      }
     }
 
     return DecodeFinalizer.finalize(root, allowSparseLists: options.allowSparseLists)

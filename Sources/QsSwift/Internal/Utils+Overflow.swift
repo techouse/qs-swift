@@ -6,8 +6,13 @@ extension Utils {
   @usableFromInline
   internal static let overflowKey = OverflowKey()
 
-  @usableFromInline
-  internal static let maximumSafeJavaScriptInteger = 9_007_199_254_740_991
+  #if _pointerBitWidth(_32)
+    @usableFromInline
+    internal static let maximumSafeJavaScriptInteger = Int.max
+  #else
+    @usableFromInline
+    internal static let maximumSafeJavaScriptInteger = 9_007_199_254_740_991
+  #endif
 
   @inline(__always)
   @usableFromInline

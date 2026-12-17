@@ -63,4 +63,51 @@ struct Qs6172NativeOnlyTests {
     #expect(try Qs.encode(["a": ["b", entry, "c"]], options: options.copy(format: .rfc1738)) == "a=b,p+q%26r%3Ds,c")
     #expect(try Qs.encode(["a": ["b", [Any](), "c"]], options: options) == "a=b,,c")
   }
+
+  // MARK: - Stage D S-1: root []/[n] + bare numeric key JavaScript enumeration order
+
+  @Test("root bracket keys colliding with bare numeric keys follow Node qs property order")
+  func rootBracketNumericKeyCollisionsMatchNode() throws {
+    #expect(deepEqual(try Qs.decode("[]=a&[]=b&1=c"), ["0": "a", "1": ["c", "b"]]))
+    #expect(
+      deepEqual(
+        try Qs.decode("[]=a&[]=b&0=c&1=d"),
+        ["0": ["c", "a"], "1": ["d", "b"]]
+      )
+    )
+    #expect(
+      deepEqual(
+        try Qs.decode("[]=a&[]=b&[]=e&1=d"),
+        ["0": "a", "1": ["d", "b"], "2": "e"]
+      )
+    )
+    #expect(deepEqual(try Qs.decode("[]=x&0=y"), ["0": ["y", "x"]]))
+    #expect(deepEqual(try Qs.decode("[0]=x&0=y"), ["0": ["y", "x"]]))
+    #expect(deepEqual(try Qs.decode("[1]=x&1=y&0=z"), ["0": "z", "1": ["y", "x"]]))
+    #expect(
+      deepEqual(
+        try Qs.decode("[]=a&[]=b&1=c&1=d"),
+        ["0": "a", "1": ["c", "d", "b"]]
+      )
+    )
+    #expect(
+      deepEqual(
+        try Qs.decode("[]=a&[]=b&a=1&0=q"),
+        ["0": ["q", "a"], "1": "b", "a": "1"]
+      )
+    )
+    #expect(deepEqual(try Qs.decode("[][x]=1&0=y"), ["0": ["y", ["x": "1"]]]))
+    #expect(
+      deepEqual(
+        try Qs.decode("[][x]=1&0=y", options: .init(strictMerge: false)),
+        ["0": ["y", ["x": "1"]]]
+      )
+    )
+    #expect(
+      deepEqual(
+        try Qs.decode("[]=a&[]=b&1=c", options: .init(listLimit: 1)),
+        ["0": "a", "1": ["0": "c", "1": "b"]]
+      )
+    )
+  }
 }

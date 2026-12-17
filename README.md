@@ -229,9 +229,10 @@ try Qs.decode(
 // ["a": "☺"]
 ```
 
-Decimal and hexadecimal (`&#x263A;`) entities are interpreted. A surrogate pair written as two entities
-(`&#55357;&#56832;`) combines into one character; a lone surrogate half, or a value above U+10FFFF, becomes U+FFFD,
-as in HTML and Node `qs` 6.17.2.
+Decimal entities are interpreted, matching HTML and Node `qs` 6.17.2: a surrogate pair written as two entities
+(`&#55357;&#56832;`) combines into one character, and a lone surrogate half or a value above U+10FFFF becomes
+U+FFFD. Hexadecimal (`&#x263A;`) entities are also interpreted as a `QsSwift`-specific extension (Node `qs` and
+the sibling ports leave hex references literal).
 
 _Heads-up:_ If you also enable `comma: true`, entities are interpreted in each comma-separated value after the split, so
 the list is kept: `a=1,%26%239786%3B` gives `["a": ["1", "☺"]]`, and `a[]=1,%26%239786%3B` gives `["a": [["1", "☺"]]]`.
