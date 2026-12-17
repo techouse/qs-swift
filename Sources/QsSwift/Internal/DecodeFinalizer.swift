@@ -86,7 +86,8 @@ internal enum DecodeFinalizer {
             array.append(resolve(child))
           }
         case .sparseAsNull, .holesAsUndefined:
-          guard let denseLength = Int(exactly: list.length) else {
+          let maxDenseArrayCount = Int.max / max(MemoryLayout<Any>.stride, 1)
+          guard let denseLength = Int(exactly: list.length), denseLength <= maxDenseArrayCount else {
             throw DecodeError.listLimitExceeded(limit: listLimit)
           }
           let hole: Any = mode == .sparseAsNull ? NSNull() : Undefined.instance

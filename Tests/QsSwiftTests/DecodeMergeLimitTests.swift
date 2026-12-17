@@ -284,5 +284,13 @@ struct DecodeMergeLimitTests {
     #expect(throws: DecodeError.listLimitExceeded(limit: 5)) {
       try nearMax.trySet("z", at: Int64.max, limit: 5)
     }
+
+    // Sparse materialization rejects lengths whose byte size exceeds Int.max before allocating.
+    let unrepresentableSparse = DecodeList(index: Int64(Int.max / max(MemoryLayout<Any>.stride, 1)), value: "x")
+    let root = DecodeMap()
+    root.set(unrepresentableSparse, for: "a")
+    #expect(throws: DecodeError.listLimitExceeded(limit: limit32)) {
+      _ = try DecodeFinalizer.finalize(root, allowSparseLists: true, listLimit: limit32)
+    }
   }
 }
