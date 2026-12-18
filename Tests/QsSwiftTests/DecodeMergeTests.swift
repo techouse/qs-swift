@@ -12,22 +12,27 @@ import Foundation
 struct DecodeMergeTests {
   @Test("decode - object input containing itself is cut at the back-reference")
   func cyclicFoundationInputIsCut() throws {
-    #if os(Linux)
-      try withKnownIssue(Comment("Linux: corelibs-foundation segfault constructing NSDictionary self-cycle")) {
-        #expect(Bool(false), Comment("Skipped: cannot safely build a cyclic Foundation container on Linux"))
-      }
-    #else
+    // Accessor-backed cycle: runs on every platform.
+    try assertCyclicInputIsCut(SelfReferencingDictionary.make(["name": "x"]))
+
+    #if !os(Linux)
+      // A stored cycle cannot be read on Linux: corelibs-foundation bridges the value it reads
+      // and recurses into the same container (see SelfReferencingFoundation.swift).
       let cyclic = NSMutableDictionary()
       cyclic["name"] = "x"
       cyclic["self"] = cyclic
       defer { cyclic.removeAllObjects() }
-
-      let decoded = try Qs.decode(["a": cyclic, "a[extra]": "y"])
-      let a = try #require(decoded["a"] as? [String: Any])
-      #expect(a["name"] as? String == "x")
-      #expect(a["self"] is NSNull)
-      #expect(a["extra"] as? String == "y")
+      try assertCyclicInputIsCut(cyclic)
     #endif
+  }
+
+  private func assertCyclicInputIsCut(_ cyclic: NSDictionary) throws {
+    #expect((cyclic.object(forKey: "self") as AnyObject?) === cyclic)
+    let decoded = try Qs.decode(["a": cyclic, "a[extra]": "y"])
+    let a = try #require(decoded["a"] as? [String: Any])
+    #expect(a["name"] as? String == "x")
+    #expect(a["self"] is NSNull)
+    #expect(a["extra"] as? String == "y")
   }
 
   @Test("decode - an undefined decoder result is no value to merge")
