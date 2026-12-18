@@ -30,6 +30,51 @@ struct DecodeMergeTests {
     #endif
   }
 
+  @Test("decode - an undefined decoder result is no value to merge")
+  func undefinedDecoderResultIsNoValue() throws {
+    // qs 6.17.2 `utils.merge`: `undefined` leaves the target as it is, while an `undefined`
+    // target is a value that `compact` removes after the merge. Expected values from Node qs 6.17.2.
+    let options = DecodeOptions(decoder: { value, charset, kind in
+      if kind == .value, value == "U" { return Undefined.instance }
+      return Utils.decode(value, charset: charset ?? .utf8)
+    })
+    #expect(deepEqual(try Qs.decode("a=x&[a]=U", options: options), ["a": "x"]))
+    #expect(deepEqual(try Qs.decode("a[b]=x&a.b=U", options: options.copy(allowDots: true)), ["a": ["b": "x"]]))
+    #expect(deepEqual(try Qs.decode("[a]=U&a=x", options: options), ["a": ["x"]]))
+  }
+
+  @Test("decode - an opaque value at a taken list index merges with the value there")
+  func opaqueValueAtTakenListIndex() throws {
+    // A Date is a value, not a container, so the pair at index 0 is collected into a list
+    // instead of the opaque value being merged into (or appended after) the other one.
+    // Expected values from Node qs 6.17.2 with a decoder returning `Date` objects.
+    let first = Date(timeIntervalSince1970: 0)
+    let second = Date(timeIntervalSince1970: 86_400)
+    let options = DecodeOptions(decoder: { value, charset, kind in
+      if kind == .value, value == "D1" { return first }
+      if kind == .value, value == "D2" { return second }
+      return Utils.decode(value, charset: charset ?? .utf8)
+    })
+
+    let mapThenDate = try #require(try Qs.decode("a[0][b]=1&a[0]=D1", options: options)["a"] as? [Any])
+    #expect(mapThenDate.count == 1)
+    let mapThenDatePair = try #require(mapThenDate.first as? [Any])
+    #expect(mapThenDatePair.count == 2)
+    #expect(deepEqual(mapThenDatePair[0], ["b": "1"]))
+    #expect(mapThenDatePair[1] as? Date == first)
+
+    let dateThenMap = try #require(try Qs.decode("a[0]=D1&a[0][b]=1", options: options)["a"] as? [Any])
+    #expect(dateThenMap.count == 1)
+    let dateThenMapPair = try #require(dateThenMap.first as? [Any])
+    #expect(dateThenMapPair.count == 2)
+    #expect(dateThenMapPair[0] as? Date == first)
+    #expect(deepEqual(dateThenMapPair[1], ["b": "1"]))
+
+    let twoDates = try #require(try Qs.decode("a[0]=D1&[a][0]=D2", options: options)["a"] as? [Any])
+    #expect(twoDates.count == 1)
+    #expect(twoDates.first as? [Date] == [first, second])
+  }
+
   @Test("decode - object input is not mutated by merging")
   func objectInputIsNotMutated() throws {
     let list = NSMutableArray(array: ["b"])
