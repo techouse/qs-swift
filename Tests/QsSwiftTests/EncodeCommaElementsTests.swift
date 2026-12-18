@@ -176,10 +176,16 @@ struct EncodeCommaElementsTests {
 
   @Test("a Foundation list that contains itself is cut at the back-reference")
   func selfContainingList() throws {
-    let cyclic = NSMutableArray(array: ["x"])
-    cyclic.add(cyclic)
-    defer { cyclic.removeAllObjects() }
-    #expect(try Qs.encode(["a": [cyclic, "y"]], options: comma) == "a=x%2C,y")
+    #if os(Linux)
+      try withKnownIssue(Comment("Linux: corelibs-foundation segfault constructing NSArray self-cycle")) {
+        #expect(Bool(false), Comment("Skipped: cannot safely build a cyclic Foundation container on Linux"))
+      }
+    #else
+      let cyclic = NSMutableArray(array: ["x"])
+      cyclic.add(cyclic)
+      defer { cyclic.removeAllObjects() }
+      #expect(try Qs.encode(["a": [cyclic, "y"]], options: comma) == "a=x%2C,y")
+    #endif
   }
 
   // MARK: - filters (hazard 1)

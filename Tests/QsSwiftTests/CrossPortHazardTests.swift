@@ -173,36 +173,42 @@ struct CrossPortHazardTests {
 
   @Test("object input: cyclic values that meet in a merge terminate, cut at the back-reference")
   func cyclicValuesMeetingInAMerge() throws {
-    let first = NSMutableDictionary(dictionary: ["b": "c"])
-    first["self"] = first
-    let second = NSMutableDictionary(dictionary: ["b": "c"])
-    second["self"] = second
-    defer {
-      first.removeAllObjects()
-      second.removeAllObjects()
-    }
+    #if os(Linux)
+      try withKnownIssue(Comment("Linux: corelibs-foundation segfault constructing NSDictionary self-cycle")) {
+        #expect(Bool(false), Comment("Skipped: cannot safely build a cyclic Foundation container on Linux"))
+      }
+    #else
+      let first = NSMutableDictionary(dictionary: ["b": "c"])
+      first["self"] = first
+      let second = NSMutableDictionary(dictionary: ["b": "c"])
+      second["self"] = second
+      defer {
+        first.removeAllObjects()
+        second.removeAllObjects()
+      }
 
-    // Put both cyclic values at the same index regardless of Dictionary traversal.
-    for other in [first, second] {
-      let decoded = try Qs.decode(["a[0]": first, "a": [other]])
-      let a = try #require(decoded["a"] as? [Any])
-      #expect(a.count == 1)
-      let merged = try #require(a.first as? [String: Any])
-      #expect(merged["b"] as? [String] == ["c", "c"])
-      #expect(leakedInternals(decoded).isEmpty)
+      // Put both cyclic values at the same index regardless of Dictionary traversal.
+      for other in [first, second] {
+        let decoded = try Qs.decode(["a[0]": first, "a": [other]])
+        let a = try #require(decoded["a"] as? [Any])
+        #expect(a.count == 1)
+        let merged = try #require(a.first as? [String: Any])
+        #expect(merged["b"] as? [String] == ["c", "c"])
+        #expect(leakedInternals(decoded).isEmpty)
 
-      // Force the original three-way collision in order: the first map is
-      // appended after x and the following one merges into that new slot.
-      let target = DecodeList(["x" as Any])
-      let source = DecodeInput.value(from: [first, other])
-      let result = try DecodeMerge.merge(target, source, options: .init())
-      let list = try #require(DecodeFinalizer.uncompacted(result) as? [Any])
-      #expect(list.count == 2)
-      #expect(list.first as? String == "x")
-      let last = try #require(list.last as? [String: Any])
-      #expect(last["b"] as? [String] == ["c", "c"])
-      #expect(leakedInternals(list).isEmpty)
-    }
+        // Force the original three-way collision in order: the first map is
+        // appended after x and the following one merges into that new slot.
+        let target = DecodeList(["x" as Any])
+        let source = DecodeInput.value(from: [first, other])
+        let result = try DecodeMerge.merge(target, source, options: .init())
+        let list = try #require(DecodeFinalizer.uncompacted(result) as? [Any])
+        #expect(list.count == 2)
+        #expect(list.first as? String == "x")
+        let last = try #require(list.last as? [String: Any])
+        #expect(last["b"] as? [String] == ["c", "c"])
+        #expect(leakedInternals(list).isEmpty)
+      }
+    #endif
   }
 }
 

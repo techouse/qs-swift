@@ -12,16 +12,22 @@ import Foundation
 struct DecodeMergeTests {
   @Test("decode - object input containing itself is cut at the back-reference")
   func cyclicFoundationInputIsCut() throws {
-    let cyclic = NSMutableDictionary()
-    cyclic["name"] = "x"
-    cyclic["self"] = cyclic
-    defer { cyclic.removeAllObjects() }
+    #if os(Linux)
+      try withKnownIssue(Comment("Linux: corelibs-foundation segfault constructing NSDictionary self-cycle")) {
+        #expect(Bool(false), Comment("Skipped: cannot safely build a cyclic Foundation container on Linux"))
+      }
+    #else
+      let cyclic = NSMutableDictionary()
+      cyclic["name"] = "x"
+      cyclic["self"] = cyclic
+      defer { cyclic.removeAllObjects() }
 
-    let decoded = try Qs.decode(["a": cyclic, "a[extra]": "y"])
-    let a = try #require(decoded["a"] as? [String: Any])
-    #expect(a["name"] as? String == "x")
-    #expect(a["self"] is NSNull)
-    #expect(a["extra"] as? String == "y")
+      let decoded = try Qs.decode(["a": cyclic, "a[extra]": "y"])
+      let a = try #require(decoded["a"] as? [String: Any])
+      #expect(a["name"] as? String == "x")
+      #expect(a["self"] is NSNull)
+      #expect(a["extra"] as? String == "y")
+    #endif
   }
 
   @Test("decode - object input is not mutated by merging")
