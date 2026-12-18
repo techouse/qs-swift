@@ -82,6 +82,41 @@ struct DecodeNumericEntitiesTests {
     #expect(result["a"] as? [String] == ["5", "x"])
   }
 
+  @Test("keeps falsy floating-point decoder results and stringifies truthy ones")
+  func floatingPointDecoderResults() throws {
+    // qs only interprets truthy values (`value ? interpretNumericEntities(String(value)) : value`),
+    // so a decoder's 0 and NaN stay numbers while 1.5 becomes "1.5". Expected values from Node qs 6.17.2.
+    let options = DecodeOptions(
+      decoder: { str, charset, kind in
+        if kind == .value {
+          switch str {
+          case "zero": return 0.0
+          case "nan": return Double.nan
+          case "half": return 1.5
+          default: break
+          }
+        }
+        return Utils.decode(str, charset: charset ?? .isoLatin1)
+      },
+      charset: .isoLatin1,
+      interpretNumericEntities: true
+    )
+    let scalars = try Qs.decode("a=zero&b=nan&c=half&d=%26%2365%3B", options: options)
+    #expect(scalars["a"] as? Double == 0)
+    #expect((scalars["b"] as? Double)?.isNaN == true)
+    #expect(scalars["c"] as? String == "1.5")
+    #expect(scalars["d"] as? String == "A")
+
+    let list = try #require(
+      try Qs.decode("a=zero,half,nan,%26%2365%3B", options: options.copy(comma: true))["a"] as? [Any]
+    )
+    #expect(list.count == 4)
+    #expect(list[0] as? Double == 0)
+    #expect(list[1] as? String == "1.5")
+    #expect((list[2] as? Double)?.isNaN == true)
+    #expect(list[3] as? String == "A")
+  }
+
   // MARK: - qs 6.17.1: code points above U+FFFF
 
   @Test("decodes numeric entities above U+FFFF")
