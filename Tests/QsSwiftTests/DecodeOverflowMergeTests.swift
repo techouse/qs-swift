@@ -40,6 +40,55 @@ struct DecodeOverflowMergeTests {
     )
   }
 
+  @Test("containers at the same index past listLimit merge instead of being appended")
+  func containersAtSameOverflowIndexMerge() throws {
+    // `mergeIntoOverflow`: two objects at a taken index merge, at any depth; only a non-object
+    // goes after the highest index. Expected values from Node qs 6.17.2.
+    #expect(deepEqual(try Qs.decode("a[25][x]=1&a[25][y]=2"), ["a": ["25": ["x": "1", "y": "2"]]]))
+    #expect(
+      deepEqual(
+        try Qs.decode("a[25][x]=1&a[25][y]=2&a[25]=3"),
+        ["a": ["25": ["x": "1", "y": "2"], "26": "3"]]
+      )
+    )
+    #expect(deepEqual(try Qs.decode("a[25][x][0]=1&a[25][x][1]=2"), ["a": ["25": ["x": ["1", "2"]]]]))
+  }
+
+  @Test("an opaque value at a taken index past listLimit is paired with the value there")
+  func opaqueValueAtTakenOverflowIndex() throws {
+    // A Date is an object in `qs`, so it merges with the object already at index 25 (a
+    // `strictMerge` pair) rather than being appended at 26. Expected values from Node qs 6.17.2.
+    let date = Date(timeIntervalSince1970: 0)
+    let options = DecodeOptions(decoder: { value, charset, kind in
+      if kind == .value, value == "D" { return date }
+      return Utils.decode(value, charset: charset ?? .utf8)
+    })
+    for (query, dateIndex) in [("a[25][x]=1&a[25]=D", 1), ("a[25]=D&a[25][x]=1", 0)] {
+      let overflow = try #require(try Qs.decode(query, options: options)["a"] as? [String: Any])
+      #expect(overflow.count == 1, Comment(rawValue: query))
+      let pair = try #require(overflow["25"] as? [Any], Comment(rawValue: query))
+      #expect(pair.count == 2, Comment(rawValue: query))
+      #expect(pair[dateIndex] as? Date == date, Comment(rawValue: query))
+      #expect(deepEqual(pair[1 - dateIndex], ["x": "1"]), Comment(rawValue: query))
+    }
+  }
+
+  @Test("a numeric key merged into a named overflow moves the next append past it")
+  func numericKeyRaisesNamedOverflowIndex() throws {
+    // `a` overflows as a plain duplicate, `a[b]` makes it a named overflow, and with
+    // parseLists off `a[3]` is a plain object key, merged key by key. The later plain value
+    // must go after index 3, not after 1. Expected values from Node qs 6.17.2.
+    let options = DecodeOptions(listLimit: 1, parseLists: false)
+    let expected: [String: Any] = ["a": ["0": "x", "1": "y", "3": "w", "4": "v", "b": "z"]]
+    #expect(deepEqual(try Qs.decode("a=x&a=y&a[b]=z&a[3]=w&[a]=v", options: options), expected))
+    #expect(
+      deepEqual(
+        try Qs.decode("a=x&a=y&a[b]=z&a[3]=w&[a]=v", options: options.copy(strictMerge: false)),
+        expected
+      )
+    )
+  }
+
   // MARK: - item 3: an index past listLimit keeps its key when a plain value comes first
 
   @Test("a plain value before an index past listLimit keeps the index as the key")
@@ -73,6 +122,25 @@ struct DecodeOverflowMergeTests {
       deepEqual(
         try Qs.decode("a=x&a=y,z,w&a=v", options: comma.copy(listLimit: 2)),
         ["a": ["0": "x", "1": "y", "2": "z", "3": "w", "4": "v"]]
+      )
+    )
+  }
+
+  @Test("an oversized comma group appended to an overflowed duplicate is appended after it")
+  func oversizedCommaGroupAfterOverflowedDuplicate() throws {
+    // Both duplicates of `a` overflow `listLimit`, so the second group's values continue after
+    // the first group's highest index (qs 6.17.2 `appendOverflow`). Expected values from Node qs 6.17.2.
+    let comma = DecodeOptions(listLimit: 2, comma: true)
+    #expect(
+      deepEqual(
+        try Qs.decode("a=1,2,3&a=4,5,6", options: comma),
+        ["a": ["0": "1", "1": "2", "2": "3", "3": "4", "4": "5", "5": "6"]]
+      )
+    )
+    #expect(
+      deepEqual(
+        try Qs.decode("a=1,2,3&a=4&a=5,6,7", options: comma),
+        ["a": ["0": "1", "1": "2", "2": "3", "3": "4", "4": "5", "5": "6", "6": "7"]]
       )
     )
   }
