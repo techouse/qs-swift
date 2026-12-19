@@ -79,6 +79,26 @@
   XCTAssertEqualObjects(got, @"a=VV");
 }
 
+- (void)test_valueEncoderBlock_receives_the_selected_format_code {
+  NSArray<NSNumber*>* formats = @[ @(QsFormatRfc3986), @(QsFormatRfc1738), @(QsFormatWhatwg) ];
+  for (NSNumber* format in formats) {
+    QsEncodeOptions* o = [[QsEncodeOptions alloc] init];
+    o.format = (QsFormat)format.integerValue;
+    NSMutableArray<NSNumber*>* seen = [NSMutableArray array];
+    o.valueEncoderBlock = ^NSString* _Nonnull(id value, NSNumber* charsetNum, NSNumber* formatNum) {
+      [seen addObject:formatNum ?: (NSNumber*)@(-1)];
+      return [NSString stringWithFormat:@"%@", value ?: @""];
+    };
+
+    NSString* got = [QsObjCTestHelpers encode:OD(@[ @"k" ], @[ @"v" ]) options:o];
+    XCTAssertEqualObjects(got, @"k=v");
+    XCTAssertEqual(seen.count, 2u); // the key, then the value
+    for (NSNumber* code in seen) {
+      XCTAssertEqualObjects(code, format, @"format %@", format);
+    }
+  }
+}
+
 #pragma mark - 3) Date serializer bridges through
 
 - (void)test_dateSerializer_is_used {
