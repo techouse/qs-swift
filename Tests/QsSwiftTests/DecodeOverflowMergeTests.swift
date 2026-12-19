@@ -271,4 +271,43 @@ struct DecodeOverflowMergeTests {
     let withValue = try #require(try Qs.decode("a[]=", options: options)["a"] as? [Any])
     #expect(withValue.isEmpty)
   }
+
+  // MARK: - qs 6.17.2 `mergeIntoOverflow`: overflow maps `Qs.decode` does not build
+
+  @Test("a named key of an overflow source makes an unnamed overflow target a map past listLimit")
+  func namedKeyOfOverflowSourceNamesTheTarget() throws {
+    // `Qs.decode` merges fragments of one key path, so an overflow source never holds a named key
+    // there. Values from Node qs 6.17.2 `utils.merge` on the same marked objects:
+    //   m = merge(markOverflow({0: 'p', 1: 'q'}, 1), markOverflow({0: 'r', 1: 's', b: 'y'}, 1), {arrayLimit: 1})
+    //     -> {0: 'p', 1: 'q', 2: 'r', 3: 's', b: 'y'}
+    //   merge(m, ['z'], {arrayLimit: 1}) -> {0: {0: 'p', 1: 'z'}, 1: 'q', 2: 'r', 3: 's', b: 'y'}
+    let options = DecodeOptions(listLimit: 1)
+    let unnamed = DecodeMap()
+    unnamed.set("p", at: 0)
+    unnamed.set("q", at: 1)
+    unnamed.overflowMaxIndex = 1
+    let named = DecodeMap()
+    named.set("r", at: 0)
+    named.set("s", at: 1)
+    named.set("y", for: "b")
+    named.overflowMaxIndex = 1
+    named.isNamedOverflow = true
+
+    let merged = try #require(try DecodeMerge.merge(unnamed, named, options: options) as? DecodeMap)
+    #expect(merged === unnamed)
+    #expect(merged.orderedKeys == ["0", "1", "2", "3", "b"])
+    #expect(merged.orderedKeys.map { merged[$0] as? String } == ["p", "q", "r", "s", "y"])
+    #expect(merged.overflowMaxIndex == 3)
+    #expect(merged.isNamedOverflow)
+
+    // Now a map past listLimit: a list merges into it key by key instead of going after index 3.
+    let withList = try #require(
+      try DecodeMerge.merge(merged, DecodeList(["z" as Any]), options: options) as? DecodeMap
+    )
+    #expect(withList.orderedKeys == ["0", "1", "2", "3", "b"])
+    let first = try #require(withList["0"] as? DecodeMap)
+    #expect(first.orderedKeys.map { first[$0] as? String } == ["p", "z"])
+    #expect(withList.orderedKeys.dropFirst().map { withList[$0] as? String } == ["q", "r", "s", "y"])
+    #expect(withList.overflowMaxIndex == 3)
+  }
 }

@@ -190,6 +190,89 @@ struct DecodeMergeLimitTests {
     #expect(shiftedTwice.generatedIndices == [maxSafe + 3])
   }
 
+  @Test("Decision D9: an overflow source's generated slot moves the target's cursor; an explicit one names it")
+  func decisionD9OverflowSourceSlotProvenance() throws {
+    // Node qs 6.17.2 on the same shape below 2^53, where every numeric key is an index:
+    //   r = merge(markOverflow({0: 'a'}, 0), markOverflow({0: 'b', 5: 'g'}, 5), {arrayLimit: 1})
+    //     -> {0: 'a', 1: 'b', 5: 'g'}
+    //   merge(r, 'c', {arrayLimit: 1}) -> {0: 'a', 1: 'b', 5: 'g', 6: 'c'}
+    // Past 2^53 - 1 a key is not canonical, so only its provenance makes it an index (Decision D9).
+    let maxSafe = DecodeKeys.maximumSafeArrayIndex  // 9007199254740991
+    let options = DecodeOptions(listLimit: 1)
+    func merged(generated: Bool) throws -> DecodeMap {
+      let target = DecodeMap()
+      target.set("a", at: 0)
+      target.overflowMaxIndex = 0
+      let source = DecodeMap()
+      source.set("b", at: 0)
+      source.set("g", for: String(maxSafe + 1))
+      if generated {
+        source.overflowMaxIndex = maxSafe + 1
+        source.recordGeneratedIndex(maxSafe + 1)
+      } else {
+        source.overflowMaxIndex = 0
+        source.isNamedOverflow = true
+      }
+      let result = try #require(try DecodeMerge.merge(target, source, options: options) as? DecodeMap)
+      #expect(result === target)
+      #expect(result["0"] as? String == "a")
+      #expect(result["1"] as? String == "b")
+      #expect(result[String(maxSafe + 1)] as? String == "g")
+      #expect(result.count == 3)
+      return try #require(try DecodeMerge.merge(result, "c", options: options) as? DecodeMap)
+    }
+
+    // A generated slot is an index: the cursor moves to it, so the next value goes after it.
+    let fromGenerated = try merged(generated: true)
+    #expect(fromGenerated[String(maxSafe + 2)] as? String == "c")
+    #expect(fromGenerated.overflowMaxIndex == maxSafe + 2)
+    #expect(fromGenerated.generatedIndices == [maxSafe + 1, maxSafe + 2])
+    #expect(!fromGenerated.isNamedOverflow)
+
+    // The same key given explicitly is a name: the target becomes a map past listLimit and keeps
+    // its cursor, so the next value takes index 2.
+    let fromExplicit = try merged(generated: false)
+    #expect(fromExplicit["2"] as? String == "c")
+    #expect(fromExplicit.overflowMaxIndex == 2)
+    #expect(fromExplicit.generatedIndices == nil)
+    #expect(fromExplicit.isNamedOverflow)
+  }
+
+  @Test("Decision D9: a key-by-key merge keeps an overflow source's generated slots generated")
+  func decisionD9KeyByKeyMergeKeepsGeneratedSlots() throws {
+    // Node qs 6.17.2 on the same shape below 2^53:
+    //   merge({b: 'n'}, markOverflow({0: 'x', 4: 'e', 5: 'g'}, 5), {arrayLimit: 1})
+    //     -> {0: 'x', 4: 'e', 5: 'g', b: 'n'}, an overflow object at index 5
+    // (A scalar shift there would move `b` to `NaN`; explicit keys stay put here, Decision D9.)
+    let maxSafe = DecodeKeys.maximumSafeArrayIndex
+    let target = DecodeMap()
+    target.set("n", for: "b")
+    let source = DecodeMap()
+    source.set("x", at: 0)
+    source.set("e", at: maxSafe)
+    source.set("g", at: maxSafe + 1)
+    source.overflowMaxIndex = maxSafe + 1
+    source.recordGeneratedIndex(maxSafe + 1)
+
+    let merged = try #require(try DecodeMerge.merge(target, source, options: .init()) as? DecodeMap)
+    #expect(merged === target)
+    #expect(merged.count == 4)
+    #expect(merged.overflowMaxIndex == maxSafe + 1)
+    #expect(merged.generatedIndices == [maxSafe + 1])
+    #expect(merged.isNamedOverflow)
+
+    // A scalar put in front moves the canonical and the generated slots and leaves `b` where it is.
+    let shifted = try #require(try DecodeMerge.merge("lead", merged, options: .init()) as? DecodeMap)
+    #expect(shifted["0"] as? String == "lead")
+    #expect(shifted["1"] as? String == "x")
+    #expect(shifted[String(maxSafe + 1)] as? String == "e")
+    #expect(shifted[String(maxSafe + 2)] as? String == "g")
+    #expect(shifted["b"] as? String == "n")
+    #expect(shifted.count == 5)
+    #expect(shifted.overflowMaxIndex == maxSafe + 2)
+    #expect(shifted.generatedIndices == [maxSafe + 1, maxSafe + 2])
+  }
+
   @Test("Decision D9: checked arithmetic reports listLimitExceeded instead of overflowing Int64.max")
   func decisionD9CheckedIntMaxOverflow() throws {
     let options = DecodeOptions(listLimit: 5)
