@@ -36,7 +36,7 @@ targets: [
   .target(
       name: "YourApp",
       dependencies: [
-        .product(name: "QsObjC", package: "QsSwift") // Objective‑C bridge
+        .product(name: "QsObjC", package: "qs-swift") // Objective‑C bridge
       ]
   )
 ]
