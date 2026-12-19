@@ -117,7 +117,7 @@ struct DecodeNumericEntitiesTests {
     #expect(list[3] as? String == "A")
   }
 
-  @Test("stringifies a truthy NSNumber decoder result that no Swift number type holds")
+  @Test("stringifies UInt64.max returned as an NSNumber by the decoder")
   func wideNSNumberDecoderResult() throws {
     // UInt64.max fits none of Bool, Int and Double exactly, so its truthiness comes from the
     // NSNumber itself. Node qs 6.17.2 with a BigInt, the JavaScript counterpart:
