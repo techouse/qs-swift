@@ -24,6 +24,23 @@ extension QsSwift.Decoder {
     valuesParsed: Bool
   ) throws -> Any? {
     guard let givenKey, !givenKey.isEmpty else { return nil }
+    return try parseKeysNode(
+      givenKey: givenKey,
+      value: DecodeInput.value(from: value),
+      options: options,
+      valuesParsed: valuesParsed
+    )
+    .map(DecodeFinalizer.uncompacted)
+  }
+
+  /// `parseKeys` on the decoder's own containers (see `parseObjectNode`).
+  internal static func parseKeysNode(
+    givenKey: String,
+    value: Any,
+    options: DecodeOptions,
+    valuesParsed: Bool
+  ) throws -> Any? {
+    if givenKey.isEmpty { return nil }
 
     let segments = try splitKeyIntoSegments(
       originalKey: givenKey,
@@ -32,7 +49,7 @@ extension QsSwift.Decoder {
       strictDepth: options.strictDepth
     )
 
-    return try parseObject(
+    return try parseObjectNode(
       chain: segments,
       value: value,
       options: options,
@@ -163,7 +180,7 @@ extension QsSwift.Decoder {
   /// are preserved. Skips pathological `..` and `.[` cases:
   /// - leading "." is preserved (e.g. ".a" → ".a")
   /// - the first dot in "a..b" is preserved (→ "a.[b]")
-  /// - ".[" is treated as if the dot wasn’t there (→ "a[b]")
+  /// - a dot before "[" is preserved ("a.[b]" stays "a.[b]", so the parent key is "a."), as in qs
   ///
   /// This is the active implementation used by `splitKeyIntoSegments` (the old regex‑based
   /// approach is retained above only for historical reference).
@@ -199,11 +216,9 @@ extension QsSwift.Decoder {
           let hasNext = (index + 1) < length
           let next = hasNext ? chars[index + 1] : "\u{0}"
 
-          if next == "[" {
-            // Skip the dot so "a.[b]" behaves like "a[b]"
-            index += 1
-          } else if !hasNext || next == "." {
-            // Trailing dot, or first dot in "a..b": keep literal "."
+          if !hasNext || next == "." || next == "[" {
+            // Trailing dot, the first dot in "a..b", or a dot before a bracket: keep a
+            // literal "." (qs: "a.[b]" → {"a.": {"b": …}}, like "a..b" → {"a.": {"b": …}}).
             out.append(".")
             index += 1
           } else {

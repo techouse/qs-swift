@@ -32,28 +32,19 @@ canonicalize_query() {
 # JSON key ordering differences don't cause spurious diffs.
 # Uses Node (already a dependency for the comparison).
 canonicalize_json_with_node() {
-  node - <<'NODE'
-let s = "";
-process.stdin.on("data", c => (s += c));
-process.stdin.on("end", () => {
-  function sort(v) {
-    if (Array.isArray(v)) return v.map(sort);
-    if (v && typeof v === "object") {
-      const keys = Object.keys(v).sort();
-      const o = {};
-      for (const k of keys) o[k] = sort(v[k]);
-      return o;
+  node -e '
+    function sort(v) {
+      if (Array.isArray(v)) return v.map(sort);
+      if (v && typeof v === "object") {
+        const result = Object.create(null);
+        for (const key of Object.keys(v).sort()) result[key] = sort(v[key]);
+        return result;
+      }
+      return v;
     }
-    return v;
-  }
-  try {
-    const v = JSON.parse(s);
-    process.stdout.write(JSON.stringify(sort(v)));
-  } catch {
-    process.stdout.write(s);
-  }
-});
-NODE
+    const json = require("node:fs").readFileSync(0, "utf8");
+    process.stdout.write(JSON.stringify(sort(JSON.parse(json))));
+  '
 }
 
 normalize_stream() {
@@ -65,7 +56,7 @@ normalize_stream() {
     elif [[ "$line" == Decoded:* ]]; then
       local json="${line#Decoded: }"
       local canon
-      canon="$(printf '%s' "$json" | canonicalize_json_with_node)"
+      canon="$(printf '%s' "$json" | canonicalize_json_with_node)" || return 1
       echo "Decoded: $canon"
     else
       echo "$line"

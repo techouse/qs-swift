@@ -2,188 +2,97 @@ import Foundation
 
 extension Utils {
   /// Interpret numeric entities in a string, converting them to their Unicode characters.
-  /// Supports both **decimal** (e.g. `&#9731;`) and **hexadecimal** (e.g. `&#x2603;` / `&#X2603;`) forms.
-  /// If a high-surrogate is immediately followed by a low-surrogate entity, they are combined
-  /// into a single Unicode scalar.
+  ///
+  /// Supports **decimal** (`&#9731;`) and, as a QsSwift extension, **hexadecimal** (`&#x2603;` /
+  /// `&#X2603;`) forms, with ASCII digits only. Following Node `qs` 6.17.2 (and HTML):
+  /// - a high-surrogate entity immediately followed by a low-surrogate entity combines into one
+  ///   scalar (older ISO-8859-1 output wrote astral characters that way);
+  /// - any other surrogate half, and any value above U+10FFFF, becomes U+FFFD.
+  ///
+  /// Digit runs of any length are consumed in linear time: the value stops growing once it is past
+  /// U+10FFFF, so it never overflows.
   ///
   /// - Parameter str: The input string potentially containing numeric entities.
   /// - Returns: A new string with numeric entities replaced by their corresponding characters.
   @usableFromInline
   static func interpretNumericEntities(_ str: String) -> String {
-    if str.count < 4 { return str }
-    guard str.contains("&#") else { return str }
+    guard str.utf8.count >= 4, str.contains("&#") else { return str }
 
-    // Local helper to decode a single hex digit
-    @inline(__always)
-    func hexVal(_ ch: Character) -> Int? {
-      guard let scalarValue = ch.unicodeScalars.first?.value else { return nil }
-      switch ch {
-      case "0"..."9":
-        return Int(scalarValue) - 48
-      case "a"..."f":
-        return 10 + Int(scalarValue) - 97
-      case "A"..."F":
-        return 10 + Int(scalarValue) - 65
-      default:
-        return nil
-      }
-    }
-
+    let utf8 = str.utf8
     var result = ""
-    result.reserveCapacity(str.count)
-    // swiftlint:disable identifier_name
+    result.reserveCapacity(utf8.count)
+    var copiedUpTo = utf8.startIndex
+    var index = utf8.startIndex
 
-    let end = str.endIndex
-    var i = str.startIndex
-
-    while i < end {
-      let ch = str[i]
-      if ch == "&" {
-        let hashIdx = str.index(after: i)
-        if hashIdx < end, str[hashIdx] == "#" {
-          var j = str.index(after: hashIdx)  // after '#'
-          var code = 0
-
-          // Detect hex form (optional 'x' or 'X') and parse digits accordingly
-          if j < end, str[j] == "x" || str[j] == "X" {
-            j = str.index(after: j)
-            let startDigits = j
-            while j < end, let hv = hexVal(str[j]) {
-              code = (code << 4) &+ hv
-              j = str.index(after: j)
-            }
-            if j < end, str[j] == ";", j > startDigits {
-              // Hex path complete; check surrogate-pair continuation
-              if (0xD800...0xDBFF).contains(code) {
-                let afterSemi = str.index(after: j)
-                if afterSemi < end, str[afterSemi] == "&" {
-                  let hash2 = str.index(after: afterSemi)
-                  if hash2 < end, str[hash2] == "#" {
-                    var k = str.index(after: hash2)
-                    var low = 0
-                    if k < end, str[k] == "x" || str[k] == "X" {
-                      k = str.index(after: k)
-                      let startDigits2 = k
-                      while k < end, let hv2 = hexVal(str[k]) {
-                        low = (low << 4) &+ hv2
-                        k = str.index(after: k)
-                      }
-                      if k < end, str[k] == ";", k > startDigits2,
-                        (0xDC00...0xDFFF).contains(low)
-                      {
-                        let cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                        if let scalar = UnicodeScalar(cp) {
-                          result.append(Character(scalar))
-                          i = str.index(after: k)  // consume both entities
-                          continue
-                        }
-                      }
-                    } else {
-                      // Decimal trailing entity after a hex high-surrogate
-                      let startDigits2 = k
-                      while k < end, let d2 = str[k].wholeNumberValue {
-                        low = low &* 10 &+ d2
-                        k = str.index(after: k)
-                      }
-                      if k < end, str[k] == ";", k > startDigits2,
-                        (0xDC00...0xDFFF).contains(low)
-                      {
-                        let cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                        if let scalar = UnicodeScalar(cp) {
-                          result.append(Character(scalar))
-                          i = str.index(after: k)
-                          continue
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              if let scalar = UnicodeScalar(code) {
-                result.append(Character(scalar))
-                i = str.index(after: j)
-                continue
-              } else {
-                // Out-of-range; keep literal
-                result += String(str[i...j])
-                i = str.index(after: j)
-                continue
-              }
-            }
-          } else {
-            // Decimal form
-            let startDigits = j
-            while j < end, let d = str[j].wholeNumberValue {
-              code = code &* 10 &+ d
-              j = str.index(after: j)
-            }
-            if j < end, str[j] == ";", j > startDigits {
-              // Try surrogate pair (both decimal or mixed with hex for the second half)
-              if (0xD800...0xDBFF).contains(code) {
-                let afterSemi = str.index(after: j)
-                if afterSemi < end, str[afterSemi] == "&" {
-                  let hash2 = str.index(after: afterSemi)
-                  if hash2 < end, str[hash2] == "#" {
-                    var k = str.index(after: hash2)
-                    var low = 0
-                    if k < end, str[k] == "x" || str[k] == "X" {
-                      // Hex low-surrogate following a decimal high-surrogate
-                      k = str.index(after: k)
-                      let startDigits2 = k
-                      while k < end, let hv2 = hexVal(str[k]) {
-                        low = (low << 4) &+ hv2
-                        k = str.index(after: k)
-                      }
-                      if k < end, str[k] == ";", k > startDigits2,
-                        (0xDC00...0xDFFF).contains(low)
-                      {
-                        let cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                        if let scalar = UnicodeScalar(cp) {
-                          result.append(Character(scalar))
-                          i = str.index(after: k)
-                          continue
-                        }
-                      }
-                    } else {
-                      // Decimal low-surrogate
-                      let startDigits2 = k
-                      while k < end, let d2 = str[k].wholeNumberValue {
-                        low = low &* 10 &+ d2
-                        k = str.index(after: k)
-                      }
-                      if k < end, str[k] == ";", k > startDigits2,
-                        (0xDC00...0xDFFF).contains(low)
-                      {
-                        let cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                        if let scalar = UnicodeScalar(cp) {
-                          result.append(Character(scalar))
-                          i = str.index(after: k)
-                          continue
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              // Single entity
-              if let scalar = UnicodeScalar(code) {
-                result.append(Character(scalar))
-                i = str.index(after: j)
-                continue
-              } else {
-                // Out-of-range or isolated surrogate → keep literal
-                result += String(str[i...j])
-                i = str.index(after: j)
-                continue
-              }
-            }
-          }
-        }
+    while index != utf8.endIndex {
+      guard utf8[index] == 0x26, let (code, afterEntity) = numericEntity(in: utf8, at: index) else {
+        index = utf8.index(after: index)
+        continue
       }
-      result.append(ch)
-      i = str.index(after: i)
+
+      result += str[copiedUpTo..<index]
+      var next = afterEntity
+      switch code {
+      case 0xD800...0xDBFF:
+        if let (low, afterLow) = numericEntity(in: utf8, at: afterEntity), (0xDC00...0xDFFF).contains(low) {
+          let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+          result.unicodeScalars.append(Unicode.Scalar(UInt32(combined))!)  // swiftlint:disable:this force_unwrapping
+          next = afterLow
+        } else {
+          result.unicodeScalars.append(replacementScalar)
+        }
+      default:
+        result.unicodeScalars.append(Unicode.Scalar(UInt32(code)) ?? replacementScalar)
+      }
+      index = next
+      copiedUpTo = next
     }
-    // swiftlint:enable identifier_name
+
+    if copiedUpTo == utf8.startIndex { return str }
+    result += str[copiedUpTo...]
     return result
+  }
+
+  private static let replacementScalar: Unicode.Scalar = "\u{FFFD}"
+
+  /// Parses `&#digits;` or `&#xhex;` at `start` (which holds `&`). Returns the value, capped just
+  /// above U+10FFFF, and the index after `;`; `nil` when the text there is not an entity.
+  @inline(__always)
+  private static func numericEntity(
+    in utf8: String.UTF8View,
+    at start: String.UTF8View.Index
+  ) -> (Int, String.UTF8View.Index)? {
+    guard start != utf8.endIndex, utf8[start] == 0x26 else { return nil }  // &
+    var index = utf8.index(after: start)
+    guard index != utf8.endIndex, utf8[index] == 0x23 else { return nil }  // #
+    index = utf8.index(after: index)
+    guard index != utf8.endIndex else { return nil }
+
+    var radix = 10
+    if utf8[index] == 0x78 || utf8[index] == 0x58 {  // x / X
+      radix = 16
+      index = utf8.index(after: index)
+    }
+
+    let cap = 0x110000
+    var value = 0
+    var digits = 0
+    while index != utf8.endIndex, let digit = digitValue(utf8[index], radix: radix) {
+      if value < cap { value = min(value * radix + digit, cap) }
+      digits += 1
+      index = utf8.index(after: index)
+    }
+    guard digits > 0, index != utf8.endIndex, utf8[index] == 0x3B else { return nil }  // ;
+    return (value, utf8.index(after: index))
+  }
+
+  @inline(__always)
+  private static func digitValue(_ byte: UInt8, radix: Int) -> Int? {
+    switch byte {
+    case 0x30...0x39: return Int(byte - 0x30)
+    case 0x61...0x66 where radix == 16: return Int(byte - 0x61) + 10
+    case 0x41...0x46 where radix == 16: return Int(byte - 0x41) + 10
+    default: return nil
+    }
   }
 }

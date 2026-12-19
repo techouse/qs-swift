@@ -45,7 +45,8 @@ public typealias LegacyDecoder = @Sendable (_ value: String?, _ charset: String.
 /// - Keep `depth` small for untrusted input. Extremely deep chains create large nested
 ///   structures; on some Swift runtimes, ARC teardown of ultra-deep maps is best done on
 ///   the main actor (the decoder handles that internally for very deep shapes).
-/// - `parameterLimit` must be positive; `depth` must be ≥ 0.
+/// - `parameterLimit` must be positive (decoding throws `.parameterLimitNotPositive` otherwise);
+///   a negative `depth` behaves like `0`.
 ///
 /// ### Examples
 /// ```swift
@@ -134,7 +135,8 @@ public struct DecodeOptions: @unchecked Sendable {
   /// WARNING: If you *must* raise this into the thousands, be aware of memory/teardown costs.
   public let depth: Int
 
-  /// Maximum number of top-level parameters to parse. Must be positive.
+  /// Maximum number of top-level parameters to parse. Must be positive; decoding throws
+  /// `DecodeError.parameterLimitNotPositive` otherwise.
   public let parameterLimit: Int
 
   /// How to merge duplicate keys at the same level (`.combine`, `.first`, `.last`).
@@ -181,13 +183,14 @@ public struct DecodeOptions: @unchecked Sendable {
 
   /// Create a `DecodeOptions` value.
   ///
-  /// - Precondition:
-  ///   - `charset` must be `.utf8` or `.isoLatin1`.
-  ///   - `parameterLimit` must be > 0.
-  ///   - `depth` must be ≥ 0.
-  ///   - If `decodeDotInKeys == true`, then `allowDots` must be `true` (or omitted so it
-  ///     defaults to `true` via `getAllowDots`). Violations trigger a precondition failure.
-  ///   - If both `decoder` and `legacyDecoder` are supplied, `decoder` wins.
+  /// Construction never fails. Decoding with these options throws a `DecodeError` when:
+  ///   - `charset` is not `.utf8` or `.isoLatin1` (`.unsupportedCharset`);
+  ///   - `parameterLimit` is ≤ 0 (`.parameterLimitNotPositive`);
+  ///   - `decodeDotInKeys == true` while `allowDots == false` (`.decodeDotInKeysRequiresAllowDots`);
+  ///     leave `allowDots` unset and it follows `decodeDotInKeys`.
+  ///
+  /// A negative `depth` behaves like `0`, as in Node `qs`. If both `decoder` and
+  /// `legacyDecoder` are supplied, `decoder` wins.
   public init(
     allowDots: Bool? = nil,
     decoder: ScalarDecoder? = nil,
@@ -211,11 +214,6 @@ public struct DecodeOptions: @unchecked Sendable {
     strictNullHandling: Bool = false,
     throwOnLimitExceeded: Bool = false
   ) {
-    // Validate inputs
-    precondition(charset == .utf8 || charset == .isoLatin1, "Invalid charset")
-    precondition(parameterLimit > 0, "Parameter limit must be positive")
-    precondition(depth >= 0, "depth must be >= 0")
-
     self.allowDots = allowDots
     self.decoder = decoder
     self.legacyDecoder = legacyDecoder
@@ -238,14 +236,18 @@ public struct DecodeOptions: @unchecked Sendable {
     self.strictMerge = strictMerge
     self.strictNullHandling = strictNullHandling
     self.throwOnLimitExceeded = throwOnLimitExceeded
+  }
 
-    // Validate the relationship between decodeDotInKeys and allowDots
-    let finalDecodeDotInKeys = decodeDotInKeys ?? false
-    let finalAllowDots = allowDots ?? finalDecodeDotInKeys
-    precondition(
-      !finalDecodeDotInKeys || finalAllowDots,
-      "decodeDotInKeys requires allowDots to be true"
-    )
+  /// Checks option combinations that decoding rejects. Called by every decode entry point
+  /// before any input is read, so an invalid configuration is a thrown `DecodeError` instead
+  /// of a crash at construction.
+  ///
+  /// - Throws: `.unsupportedCharset`, `.parameterLimitNotPositive`, or
+  ///   `.decodeDotInKeysRequiresAllowDots`.
+  internal func validate() throws {
+    guard charset == .utf8 || charset == .isoLatin1 else { throw DecodeError.unsupportedCharset }
+    guard parameterLimit > 0 else { throw DecodeError.parameterLimitNotPositive }
+    if decodeDotInKeys == true, allowDots == false { throw DecodeError.decodeDotInKeysRequiresAllowDots }
   }
 
   // MARK: - Methods
@@ -311,14 +313,14 @@ public struct DecodeOptions: @unchecked Sendable {
   /// Returns a copy of these options with any provided overrides.
   ///
   /// Only the parameters you pass are changed; everything else is carried over.
-  /// This re-runs the same input validations as the initializer.
+  /// Like the initializer, it never fails; decoding validates the copy.
   ///
   /// Decoder precedence is preserved: if you don’t override them, an existing
   /// `decoder` continues to win over `legacyDecoder` in the copy.
   ///
   /// - Note:
   ///   If you set `decodeDotInKeys == true` but don’t pass `allowDots`,
-  ///   this will automatically force `allowDots = true` to satisfy the precondition.
+  ///   this will automatically force `allowDots = true`, so the copy stays valid.
   public func copy(
     allowDots: Bool? = nil,
     decoder: ScalarDecoder? = nil,

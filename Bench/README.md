@@ -8,6 +8,16 @@ Standalone benchmark harness for `QsSwift` / `QsObjC`.
 - `deep`: deep decode key path payload (`foo[p][p]...`).
 - `perf`: encode deep snapshot parity matrix (Swift + ObjC bridge).
 - `perf-decode`: decode C1/C2/C3 snapshot parity matrix (Swift + ObjC bridge).
+- `scaling`: decode/encode workloads at sizes 250…32k (repeated keys, `a[]` pushes, sequential, reversed and sparse
+  indices, nested lists, conflicts, soft overflow, strict limits, object input), printed as a Markdown table with the
+  ratio to the size a quarter as large (≈4 when linear). The timed region includes constructing the input and
+  releasing the result. One warm-up precedes each workload, followed by three samples at each size. Override with
+  `SIZES=1000,4000,16000 RUNS=5 BUDGET_MS=3000 ONLY=duplicates .build/release/QsSwiftBench scaling`.
+  Use `ONLY='comma a='` for one comma-separated field. The strict rejection case must throw at the last append.
+  The duplicate accumulator identity and limit tests in `DecodeMergeLimitTests` guard against copying each prefix
+  without relying on wall-clock time. For a release scaling check outside the test suite, run
+  `CHECK_SCALING=1 SIZES=1000,4000,16000 RUNS=5 ONLY=duplicates .build/release/QsSwiftBench scaling`.
+  It fails if a 4× input increase takes over 10× as long at size 4000 or higher, or no such comparison ran.
 
 `perf` uses:
 - depths: `2000`, `5000`, `12000`

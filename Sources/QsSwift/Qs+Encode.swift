@@ -42,6 +42,7 @@ extension Qs {
     _ data: Any?,
     options: EncodeOptions = EncodeOptions()
   ) throws -> String {
+    guard options.charset == .utf8 || options.charset == .isoLatin1 else { throw EncodeError.unsupportedCharset }
     guard let data = data else { return "" }
 
     var obj: [String: Any] = [:]
@@ -129,6 +130,7 @@ extension Qs {
       }
     }
 
+    var effectiveFilter = options.filter
     if let it = options.filter as? IterableFilter {
       objKeys = it.iterable
       keysLockedByFilter = true
@@ -141,7 +143,11 @@ extension Qs {
 
     // --------- Ordering policy (see doc above) ---------
     if let sorter = options.sort, let keys = objKeys {
-      objKeys = keys.sorted { sorter($0, $1) < 0 }
+      let sortedKeys = keys.sorted { sorter($0, $1) < 0 }
+      objKeys = sortedKeys
+      if keysLockedByFilter {
+        effectiveFilter = IterableFilter(sortedKeys)
+      }
     } else if arrayIndexKeys == nil && options.encode && !keysLockedByFilter, let keys = objKeys {
       // Deterministic default only when percent-encoding is on and filter did not lock keys.
       var ks = keys.compactMap { $0 as? String }  // top-level keys are Strings
@@ -159,7 +165,18 @@ extension Qs {
     let valueEncoder: ValueEncoder? =
       options.encode
       ? { @Sendable (value: Any?, charset: String.Encoding?, format: Format?) -> String in
-        options.getEncoder(value, charset: charset, format: format)
+        // The comma format hands the encoder each element; the default encoder writes a
+        // nested list as its joined text (`[["x", "y"], "z"]` → `x%2Cy,z`), like qs.
+        if listFormat == .comma, !options.hasCustomEncoder, let list = value,
+          CommaList.isList(list) || CommaList.isMap(list)
+        {
+          let text = CommaList.joined(list) { item in
+            guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }
+            return JsNumber.describe(item)
+          }
+          return options.getEncoder(text, charset: charset, format: format)
+        }
+        return options.getEncoder(value, charset: charset, format: format)
       }
       : nil
     let dateSerializer: DateSerializer = { @Sendable (date: Date) -> String in
@@ -175,7 +192,8 @@ extension Qs {
         guard let key = anyKey as? String else { continue }
 
         let containsKey = obj.keys.contains(key)
-        let value = obj[key]  // may be nil if absent
+        // nil if absent; a `nil` from `[String: Any?]` input is boxed in `Any`, so unbox it to null.
+        let value = obj[key].flatMap { Utils.eraseOptionalLike($0) }
 
         // Optionally skip nulls
         if options.skipNulls {
@@ -205,7 +223,7 @@ extension Qs {
           encoder: valueEncoder,
           serializeDate: dateSerializer,
           sort: options.sort,
-          filter: options.filter,
+          filter: effectiveFilter,
           allowDots: options.getAllowDots,
           format: options.format,
           formatter: options.formatter,

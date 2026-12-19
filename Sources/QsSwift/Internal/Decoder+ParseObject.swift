@@ -30,52 +30,72 @@ extension QsSwift.Decoder {
     options: DecodeOptions,
     valuesParsed: Bool
   ) throws -> Any? {
+    let node = try parseObjectNode(
+      chain: chain,
+      value: DecodeInput.value(from: value),
+      options: options,
+      valuesParsed: valuesParsed
+    )
+    return DecodeFinalizer.uncompacted(node)
+  }
+
+  /// `parseObject` on the decoder's own containers: `value` must already be a decoder value
+  /// (see `DecodeInput`), and the result is a `DecodeList` or `DecodeMap` fragment.
+  internal static func parseObjectNode(
+    chain: [String],
+    value: Any,
+    options: DecodeOptions,
+    valuesParsed: Bool
+  ) throws -> Any {
     // Compute current list length if the last segment is "[]"
     let currentListLength: Int = {
       guard let last = chain.last, last == "[]" else { return 0 }
-      // Try to interpret parent as an integer index (best-effort mirroring the Kotlin)
       let parentKey = chain.dropLast().joined()
-      guard let idx = Int(parentKey) else { return 0 }
-      if let outer = value as? [Any?], idx >= 0, idx < outer.count,
-        let inner = outer[idx] as? [Any?]
-      {
-        return inner.count
+      guard let idx = DecodeKeys.canonicalIndex(parentKey),
+        let outer = value as? DecodeList,
+        let item = outer[idx]
+      else { return 0 }
+      if let inner = item as? DecodeList {
+        return Int(clamping: inner.length)
+      }
+      if let str = item as? String {
+        return str.utf16.count
       }
       return 0
     }()
 
-    var leaf: Any? =
+    var leaf: Any =
       valuesParsed
       ? value
-      : try parseListValue(
+      : try listValue(
         value,
         options: options,
         currentListLength: currentListLength
       )
+    // A comma split of object input past `listLimit` overflows like any other list (qs 6.17.2).
+    if !valuesParsed, value is String, let list = leaf as? DecodeList,
+      list.length > Int64(options.listLimit)
+    {
+      leaf = try DecodeMerge.combine(DecodeList(), list, options: options)
+    }
 
     // Walk backwards from leaf to root
     for index in stride(from: chain.count - 1, through: 0, by: -1) {
       let root = chain[index]
-      let obj: Any?
+      let obj: Any
 
       if root == "[]" && options.parseLists {
-        if Utils.isOverflow(leaf) {
-          obj = leaf
-        } else if options.allowEmptyLists
-          && ((leaf as? String) == "" || (options.strictNullHandling && leaf == nil))
+        if let overflow = leaf as? DecodeMap, overflow.isOverflow {
+          obj = overflow
+        } else if options.allowEmptyLists,
+          (leaf as? String) == "" || (options.strictNullHandling && leaf is NSNull)
         {
-          obj = [Any]()  // empty list
+          // `a[]` with no value is an empty list, also when strictNullHandling makes it null.
+          obj = DecodeList()
         } else {
-          let valueForCombine: Any? = {
-            if let arr = leaf as? [Any] { return arr }
-            if let arrOpt = leaf as? [Any?] { return arrOpt }
-            return leaf ?? NSNull()
-          }()
-          obj = try Utils.combine([], valueForCombine, options: options)
+          obj = try DecodeMerge.combine(DecodeList(), leaf, options: options)
         }
       } else {
-        var mutableObj: [AnyHashable: Any] = [:]
-
         // Strip surrounding brackets, e.g. "[0]" -> "0", "[]" -> ""
         let cleanRoot: String = {
           if root.hasPrefix("["), root.hasSuffix("]"), root.count >= 2 {
@@ -93,32 +113,30 @@ extension QsSwift.Decoder {
           ? decodeDotEscapesInKey(cleanRoot)
           : cleanRoot
 
-        // Parity: when list parsing is disabled or listLimit < 0,
-        // treat "[]" as a dictionary key "0".
-        if (!options.parseLists || options.listLimit < 0) && decodedRoot.isEmpty {
-          // Treat "[]" as dictionary key "0"
-          mutableObj["0"] = (leaf ?? NSNull())
-          obj = mutableObj
+        let map = DecodeMap()
+        if !options.parseLists && decodedRoot.isEmpty {
+          // With list parsing disabled, "[]" is the dictionary key "0".
+          map.set(leaf, for: "0")
+          obj = map
         } else if root != decodedRoot,  // must have been "[0]"
           options.parseLists,
-          let idx = parseJavaScriptArrayIndex(decodedRoot)
+          let idx = DecodeKeys.canonicalIndex(decodedRoot)
         {
-          if idx < options.listLimit {
-            // valid bracketed numeric index ⇒ array shell
-            var list = Array(repeating: Undefined.instance as Any, count: idx + 1)
-            list[idx] = (leaf ?? NSNull())
-            obj = list
+          if idx < Int64(options.listLimit) {
+            // valid bracketed numeric index ⇒ a list holding only that index
+            obj = DecodeList(index: idx, value: leaf)
           } else {
             if options.throwOnLimitExceeded {
               throw DecodeError.listLimitExceeded(limit: options.listLimit)
             }
-            mutableObj[idx] = (leaf ?? NSNull())
-            obj = Utils.markOverflow(mutableObj, maxIndex: idx)
+            map.set(leaf, at: idx)
+            map.overflowMaxIndex = idx
+            obj = map
           }
         } else {
           // default: dictionary with *string* key
-          mutableObj[decodedRoot] = (leaf ?? NSNull())
-          obj = mutableObj
+          map.set(leaf, for: decodedRoot)
+          obj = map
         }
       }
 
@@ -126,18 +144,6 @@ extension QsSwift.Decoder {
     }
 
     return leaf
-  }
-
-  /// Mirrors qs's `String(parseInt(root, 10)) === root` numeric-index check.
-  private static func parseJavaScriptArrayIndex(_ root: String) -> Int? {
-    guard let index = Int(root), index >= 0, String(index) == root else {
-      return nil
-    }
-    if index <= Utils.maximumSafeJavaScriptInteger { return index }
-    guard let number = Double(root), number.isFinite,
-      Utils.javascriptIntegerDescription(number) == root
-    else { return nil }
-    return index
   }
 
   @inline(__always)

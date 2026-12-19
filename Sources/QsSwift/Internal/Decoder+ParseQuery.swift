@@ -33,7 +33,19 @@ extension QsSwift.Decoder {
     _ str: String,
     options: DecodeOptions = .init()
   ) throws -> OrderedDictionary<String, Any> {
+    let nodes = try parseQueryStringNodes(str, options: options)
+    return nodes.mapValues(DecodeFinalizer.uncompacted)
+  }
+
+  /// `parseQueryStringValues` on the decoder's own containers: lists are `DecodeList`s and
+  /// lists past `listLimit` are overflow `DecodeMap`s.
+  internal static func parseQueryStringNodes(
+    _ str: String,
+    options: DecodeOptions = .init()
+  ) throws -> OrderedDictionary<String, Any> {
     var obj: OrderedDictionary<String, Any> = [:]
+    // Keys whose value an earlier duplicate combine built (see `DecodeMerge.combine(_:_:options:firstIsOwned:)`).
+    var combinedKeys = Set<String>()
 
     // Strip "?" if requested (do not globally normalize %5B/%5D; normalize only within the key slice).
     let cleanStr =
@@ -72,11 +84,12 @@ extension QsSwift.Decoder {
     if options.charsetSentinel {
       for index in parts.indices {
         let token = parts[index]
-        // Allow UTF8 case and hex-digit case variations
-        if hasASCIIUtf8Prefix(token),
-          let kind = Sentinel.match(encodedPart: token, caseInsensitive: true)
-        {
-          charset = (kind == .charset) ? .utf8 : .isoLatin1
+        // The first `utf8=` part is the sentinel and is always dropped; only a known value
+        // selects the charset (qs). UTF8 case and hex-digit case variations are allowed.
+        if hasASCIIUtf8Prefix(token) {
+          if let kind = Sentinel.match(encodedPart: token, caseInsensitive: true) {
+            charset = (kind == .charset) ? .utf8 : .isoLatin1
+          }
           skipIndex = index
           break
         }
@@ -88,28 +101,23 @@ extension QsSwift.Decoder {
       if index == skipIndex { continue }
       let part = parts[index]
 
-      // IMPORTANT: We prefer the '=' that immediately follows a closing bracket (']=')
-      // when present anywhere in the token. Some inputs legitimately contain multiple
-      // '=' characters (e.g. values like "c=d"). Choosing the very first '=' can
-      // mis-split keys like "a[b]=c=d". Keeping this heuristic preserves historical
-      // qs behavior across ports.
-      //
-      // Also note: we *only* normalize %5B/%5D within the **key slice** after we find
-      // `pos`, so scanning for "]=" here does not interact with percent-decoding.
+      // A literal ]= can end the key anywhere. An encoded close needs an
+      // opening bracket before the first equals sign (qs #658).
       let pos = splitPosition(in: part)
-      let hadBracketedEmpty =
-        pos == -1
-        ? false
-        : hasBracketedEmptySuffix(part, splitOffset: pos)
+      // `[]` belongs to the key, which is the whole part when there is no `=` (qs 6.17.2).
+      let hadBracketedEmpty = hasBracketedEmptySuffix(
+        part,
+        splitOffset: pos == -1 ? part.count : pos
+      )
 
       let key: String
-      var value: Any?
+      var value: Any
 
       if pos == -1 {
         guard let decodedKey = decodeQueryKey(part, options: options, charset: charset) else {
           continue
         }
-        key = decodedKey
+        key = canonicalDotEscapes(decodedKey, options: options)
         value = options.strictNullHandling ? NSNull() : ""
       } else {
         let keyRaw = String(part.prefix(pos))
@@ -118,10 +126,14 @@ extension QsSwift.Decoder {
         guard let decodedKey = decodeQueryKey(keyRaw, options: options, charset: charset) else {
           continue
         }
-        key = decodedKey
+        key = canonicalDotEscapes(decodedKey, options: options)
 
-        // Determine current list length for limit checks (only if key already has a list)
-        let currentLen = effectiveListLength(obj[key])
+        // The list this value would grow, for limit checks: only an existing list that the
+        // value is combined with counts, not one that `duplicates` keeps or replaces.
+        let currentLen: Int = {
+          guard options.duplicates == .combine || hadBracketedEmpty else { return 0 }
+          return Int(clamping: (obj[key] as? DecodeList)?.length ?? 0)
+        }()
 
         let parsed = try parseListValue(
           rhs,
@@ -129,111 +141,89 @@ extension QsSwift.Decoder {
           currentListLength: currentLen
         )
 
-        // IMPORTANT: distinguish custom decoder vs default decoder
-        if let arr = parsed as? [String] {
-          if let custom = options._decoder {
-            let mapped = arr.map { custom($0, charset, .value) }
-            value = mapped.map { $0 ?? NSNull() } as [Any]
-          } else {
-            // default decoder: fall back to original literal when decoding fails
-            value = arr.map { Utils.decode($0, charset: charset) ?? $0 } as [Any]
-          }
-        } else if let scalar = parsed as? String {
-          if let custom = options._decoder {
-            value = custom(scalar, charset, .value)  // may be nil; keep it nil
-          } else {
-            value = Utils.decode(scalar, charset: charset) ?? scalar
-          }
-        } else if let overflow = parsed as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-          value = decodeOverflowElements(overflow, options: options, charset: charset)
+        if let parts = parsed as? [String] {
+          value = DecodeList(parts.lazy.map { decodeValueToken($0, options: options, charset: charset) })
         } else {
-          value = parsed
-        }
-
-      }
-
-      // Interpret numeric entities if asked (ISO‑8859‑1 only).
-      //
-      // Behavioral note / Kotlin & reference‑port parity:
-      // When `comma == true` has produced an *array* at this point, we intentionally
-      // collapse that array into a single **comma‑joined String** and interpret HTML
-      // numeric entities on that scalar. If the key was written as `a[]=...`, the
-      // scalar result is then wrapped by the `[]` handling to yield a **single‑element
-      // list** (e.g., ["1,☺"]). This matches the semantics in the Kotlin port and
-      // keeps the decode pipeline deterministic even when values contained commas.
-      //
-      // If you need to preserve array shape while also interpreting numeric entities,
-      // do not enable `interpretNumericEntities`, or pre‑decode/transform your data
-      // before passing it to Qs.
-      if let val = value, !Utils.isEmpty(val), options.interpretNumericEntities,
-        charset == .isoLatin1
-      {
-        if let overflow = val as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-          value = interpretNumericEntitiesInOverflow(overflow)
-        } else {
-          let text: String
-          if let arr = val as? [Any] {
-            text = arr.map { String(describing: $0) }.joined(separator: ",")
-          } else if let arrOpt = val as? [Any?] {
-            text = arrOpt.map { String(describing: $0 ?? NSNull()) }.joined(separator: ",")
-          } else {
-            text = String(describing: val)
-          }
-          value = Utils.interpretNumericEntities(text)
+          value = decodeValueToken(rhs, options: options, charset: charset)
         }
       }
 
-      // Force list-of-lists only when RHS is already an array (comma path).
-      if hadBracketedEmpty {
-        if let arr = value as? [Any] {
-          value = [arr]
-        } else if let arrOpt = value as? [Any?] {
-          value = [arrOpt.map { $0 ?? NSNull() }]
+      // Interpret numeric entities if asked (ISO‑8859‑1 only). A comma list stays a list:
+      // each truthy element is interpreted on its own (qs 6.17.1, #629), so an entity
+      // that spells `,` (`&#44;`) never splits or joins elements.
+      if options.interpretNumericEntities, charset == .isoLatin1 {
+        if let list = value as? DecodeList {
+          for index in list.presentIndices {
+            if let element = list[index], !DecodeValue.isFalsy(element) {
+              list.set(interpretedEntities(element), at: index)
+            }
+          }
+        } else if !DecodeValue.isFalsy(value) {
+          value = interpretedEntities(value)
         }
-        // else leave scalars as-is; parseObject will handle "[]"
+      }
+
+      // Force list-of-lists only when RHS is already a list (comma path).
+      if hadBracketedEmpty, value is DecodeList {
+        value = DecodeList([value])
       }
 
       // Match qs ordering: numeric-entity interpretation may collapse a comma
-      // array to a scalar before the soft list limit is applied. Bracketed
+      // list to a scalar before the soft list limit is applied. Bracketed
       // comma groups are wrapped first, so each group counts as one element.
-      if options.comma {
-        if let arr = value as? [Any], arr.count > options.listLimit {
-          value = try Utils.combine([], arr, options: options)
-        } else if let arr = value as? [Any?], arr.count > options.listLimit {
-          value = try Utils.combine([], arr, options: options)
-        }
+      if options.comma, let list = value as? DecodeList, list.length > Int64(options.listLimit) {
+        value = try DecodeMerge.combine(DecodeList(), list, options: options)
       }
 
       // Duplicates handling (only arrayify on subsequent duplicates, like Kotlin)
-      let exists = (obj[key] != nil)
-      let shouldCombine = options.duplicates == .combine || (exists && hadBracketedEmpty)
-      if shouldCombine {
-        if exists {
-          let prev: Any? = obj[key] ?? nil
-          let combined = try Utils.combine(prev, value, options: options)
-          if let combinedArray = combined as? [Any?] {
-            obj[key] = combinedArray.map { $0 ?? NSNull() }  // normalize optionals
-          } else if let combinedArray = combined as? [Any] {
-            obj[key] = combinedArray
-          } else {
-            obj[key] = combined
-          }
-        } else {
-          obj[key] = value ?? NSNull()
+      if let existing = obj[key] {
+        if options.duplicates == .combine || hadBracketedEmpty {
+          // A value an earlier combine built is ours to grow in place.
+          obj[key] = try DecodeMerge.combine(
+            existing,
+            value,
+            options: options,
+            firstIsOwned: combinedKeys.contains(key)
+          )
+          combinedKeys.insert(key)
+        } else if options.duplicates == .last {
+          obj[key] = value
+          combinedKeys.remove(key)
         }
       } else {
-        switch options.duplicates {
-        case .combine:
-          preconditionFailure("combine duplicates must be handled before duplicate policy switch")
-        case .last:
-          obj[key] = value ?? NSNull()
-        case .first:
-          if !exists { obj[key] = value ?? NSNull() }
-        }
+        obj[key] = value
       }
     }
 
     return obj
+  }
+
+  /// Decodes one value token with the custom decoder (a `nil` result is `null`) or the
+  /// default decoder (which keeps the raw token when percent-decoding fails).
+  @inline(__always)
+  private static func decodeValueToken(
+    _ token: String,
+    options: DecodeOptions,
+    charset: String.Encoding
+  ) -> Any {
+    if let custom = options._decoder {
+      return DecodeInput.value(from: custom(token, charset, .value))
+    }
+    return Utils.decode(token, charset: charset) ?? token
+  }
+
+  /// Numeric entities interpreted in `String(value)` (qs stringifies non-string decoder results).
+  @inline(__always)
+  private static func interpretedEntities(_ value: Any) -> String {
+    Utils.interpretNumericEntities(value as? String ?? String(describing: value))
+  }
+
+  /// With `decodeDotInKeys`, `%2e` and `%2E` decode to the same `.` later, so give each one a
+  /// single spelling here, where `duplicates` compares keys (qs 6.17.2).
+  @inline(__always)
+  private static func canonicalDotEscapes(_ key: String, options: DecodeOptions) -> String {
+    guard options.getDecodeDotInKeys, key.contains("%2e") else { return key }
+    return key.replacingOccurrences(of: "%2e", with: "%2E")
   }
 
   @inline(__always)
@@ -260,7 +250,8 @@ extension QsSwift.Decoder {
     guard let stringDelimiter = options.delimiter as? StringDelimiter else { return nil }
     guard !stringDelimiter.value.isEmpty else { throw DecodeError.emptyDelimiter }
     guard stringDelimiter.value.utf8.count == 1,
-      let delimiterByte = stringDelimiter.value.utf8.first
+      let delimiterByte = stringDelimiter.value.utf8.first,
+      delimiterByte != 0x5B, delimiterByte != 0x5D
     else {
       return nil
     }
@@ -341,8 +332,10 @@ extension QsSwift.Decoder {
       firstTokenEnd &+= 1
     }
     let firstRange = 0..<firstTokenEnd
-    if let sentinel = sentinelKind(in: bytes, tokenRange: firstRange) {
-      let charset: String.Encoding = (sentinel == .charset) ? .utf8 : .isoLatin1
+    if hasASCIIUtf8Prefix(bytes, range: firstRange) {
+      let sentinel = sentinelKind(in: bytes, tokenRange: firstRange)
+      let charset: String.Encoding =
+        sentinel.map { $0 == .charset ? .utf8 : .isoLatin1 } ?? options.charset
       return try decodeFlatQuerySinglePass(
         bytes,
         options: options,
@@ -369,8 +362,10 @@ extension QsSwift.Decoder {
     var skipIndex = -1
     for index in tokenRanges.indices {
       let tokenRange = tokenRanges[index]
-      if let kind = sentinelKind(in: bytes, tokenRange: tokenRange) {
-        charset = (kind == .charset) ? .utf8 : .isoLatin1
+      if hasASCIIUtf8Prefix(bytes, range: tokenRange) {
+        if let kind = sentinelKind(in: bytes, tokenRange: tokenRange) {
+          charset = (kind == .charset) ? .utf8 : .isoLatin1
+        }
         skipIndex = index
         break
       }
@@ -492,10 +487,6 @@ extension QsSwift.Decoder {
     let value: Any = try {
       if splitOffset == -1 {
         return options.strictNullHandling ? NSNull() : ""
-      }
-
-      if options.throwOnLimitExceeded, options.listLimit <= 0 {
-        throw DecodeError.listLimitExceeded(limit: options.listLimit)
       }
 
       let rhsRange = (tokenRange.lowerBound + splitOffset + 1)..<tokenRange.upperBound
@@ -864,7 +855,16 @@ extension QsSwift.Decoder {
     if let maxParts, maxParts <= 0 { return [] }
 
     if let literal = delimiter as? StringDelimiter {
-      return try collectRawStringParts(input, delimiter: literal.value, maxParts: maxParts)
+      // qs recognizes escaped brackets before splitting. Only unescape brackets
+      // used by the delimiter here, retaining the other escapes for splitPosition.
+      var raw = input
+      if literal.value.contains("[") {
+        raw = raw.replacingOccurrences(of: "%5B", with: "[", options: .caseInsensitive)
+      }
+      if literal.value.contains("]") {
+        raw = raw.replacingOccurrences(of: "%5D", with: "]", options: .caseInsensitive)
+      }
+      return try collectRawStringParts(raw, delimiter: literal.value, maxParts: maxParts)
     }
 
     return collectRawIterableParts(
@@ -927,16 +927,74 @@ extension QsSwift.Decoder {
     return Array(parts.prefix(maxParts))
   }
 
-  /// Returns the preferred split position (`]=` preferred over first `=`).
+  /// The key/value split position of one raw part, in `Character`s (`-1` when there is no `=`).
+  ///
+  /// `]=` lets a bracket group contain `=` (`a[>=]=23`), but only a group that opens before the
+  /// first `=`: a `%5D=` inside a value (a URL from `encodeURI`, say) must not move the split
+  /// (qs 6.17.2, #658). A literal `]=` still ends the key wherever it is. Encoded brackets
+  /// (`%5B`/`%5D`, either hex case) count as brackets, as `qs` decodes them before splitting.
   @inline(__always)
   private static func splitPosition(in part: String) -> Int {
-    if let range = part.range(of: "]=") {
-      return part.distance(from: part.startIndex, to: range.lowerBound) + 1
+    let utf8 = part.utf8
+    var firstEquals: String.Index?
+    var bracketEquals: String.Index?
+    var opensBeforeFirstEquals = false
+    var hasLiteralBracketEquals = false
+    var previousWasClose = false
+    var previousWasLiteralClose = false
+
+    var index = utf8.startIndex
+    while index != utf8.endIndex {
+      let byte = utf8[index]
+      var next = utf8.index(after: index)
+      var isOpen = false
+      var isClose = false
+      var isLiteralClose = false
+
+      switch byte {
+      case 0x3D:  // =
+        if firstEquals == nil { firstEquals = index }
+        if previousWasClose, bracketEquals == nil { bracketEquals = index }
+        if previousWasLiteralClose { hasLiteralBracketEquals = true }
+      case 0x5B:  // [
+        isOpen = true
+      case 0x5D:  // ]
+        isClose = true
+        isLiteralClose = true
+      case 0x25:  // %5B / %5D
+        let first = next
+        if first != utf8.endIndex, utf8[first] == 0x35 {
+          let second = utf8.index(after: first)
+          if second != utf8.endIndex {
+            let folded = utf8[second] | 0x20
+            if folded == 0x62 || folded == 0x64 {
+              isOpen = folded == 0x62
+              isClose = folded == 0x64
+              next = utf8.index(after: second)
+            }
+          }
+        }
+      default:
+        break
+      }
+
+      if isOpen, firstEquals == nil { opensBeforeFirstEquals = true }
+      if hasLiteralBracketEquals, bracketEquals != nil, firstEquals != nil { break }
+      previousWasClose = isClose
+      previousWasLiteralClose = isLiteralClose
+      index = next
     }
-    if let eq = part.firstIndex(of: "=") {
-      return part.distance(from: part.startIndex, to: eq)
+
+    guard let firstEquals else { return -1 }
+    let split: String.Index
+    if let bracketEquals, bracketEquals != firstEquals,
+      opensBeforeFirstEquals || hasLiteralBracketEquals
+    {
+      split = bracketEquals
+    } else {
+      split = firstEquals
     }
-    return -1
+    return part.distance(from: part.startIndex, to: split)
   }
 
   /// Detects normalized key suffix `[]`, allowing literal and encoded brackets to mix.
@@ -997,54 +1055,4 @@ extension QsSwift.Decoder {
 
     return first
   }
-
-  /// Decodes string payloads stored in overflow dictionaries so fallback path
-  /// remains consistent with the normal comma list decoding behavior.
-  private static func decodeOverflowElements(
-    _ overflow: [AnyHashable: Any],
-    options: DecodeOptions,
-    charset: String.Encoding
-  ) -> [AnyHashable: Any] {
-    var out = overflow
-
-    if let custom = options._decoder {
-      for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-        guard let scalar = rawValue as? String else { continue }
-        out[key] = custom(scalar, charset, .value) ?? NSNull()
-      }
-    } else {
-      for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-        guard let scalar = rawValue as? String else { continue }
-        out[key] = Utils.decode(scalar, charset: charset) ?? scalar
-      }
-    }
-
-    return out
-  }
-
-  /// Computes logical list length across supported internal representations.
-  private static func effectiveListLength(_ value: Any?) -> Int {
-    if let arr = value as? [Any] { return arr.count }
-    if let arrOpt = value as? [Any?] { return arrOpt.count }
-    if let overflow = value as? [AnyHashable: Any], Utils.isOverflow(overflow) {
-      let metadataMax = Utils.overflowMaxIndex(overflow) ?? -1
-      let explicitMax = overflow.keys.compactMap(Utils.intIndex).max() ?? -1
-      return max(metadataMax, explicitMax) + 1
-    }
-    return 0
-  }
-
-  /// Applies numeric-entity interpretation to overflow-map string elements
-  /// without collapsing the indexed shape.
-  private static func interpretNumericEntitiesInOverflow(
-    _ overflow: [AnyHashable: Any]
-  ) -> [AnyHashable: Any] {
-    var out = overflow
-    for (key, rawValue) in overflow where !Utils.isOverflowKey(key) {
-      guard let text = rawValue as? String else { continue }
-      out[key] = Utils.interpretNumericEntities(text)
-    }
-    return out
-  }
-
 }

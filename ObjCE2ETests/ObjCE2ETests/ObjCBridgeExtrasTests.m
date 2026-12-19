@@ -177,6 +177,46 @@
   XCTAssertEqualObjects(m3[@"a"], @"2");
 }
 
+- (void)test_decode_dot_options_keep_the_bridge_contract {
+  // Unlike Swift's optional allowDots, this BOOL defaults to NO. Either flag enables dots.
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.allowDots = NO;
+  options.decodeDotInKeys = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a%252eb.c=x" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result, (@{ @"a.b" : @ { @"c" : @"x" } }));
+  XCTAssertEqual(QsDecodeErrorCodeDecodeDotInKeysRequiresAllowDots, 6);
+}
+
+- (void)test_decode_qs_6_17_entities_and_overflow {
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.charset = NSISOLatin1StringEncoding;
+  options.comma = YES;
+  options.interpretNumericEntities = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a[]=%26%2355357%3B%26%2356832%3B,%26%231114112%3B" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@[ @[ @"😀", @"�" ] ]));
+  options.listLimit = 2;
+  result = [Qs decode:@"a[1]=x&a[]=A&a[]=B&a[]=C" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@{ @"0" : @"A", @"1" : @"x", @"2" : @"B", @"3" : @"C" }));
+}
+
+- (void)test_decode_root_bracket_numeric_key_collisions_match_node {
+  NSError* error = nil;
+  NSDictionary* merged = [Qs decode:@"[]=a&[]=b&1=c" options:nil error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(merged, (@{ @"0" : @"a", @"1" : @[ @"c", @"b" ] }));
+
+  QsDecodeOptions* legacy = [QsDecodeOptions new];
+  legacy.strictMerge = NO;
+  NSDictionary* structOrder = [Qs decode:@"[][x]=1&0=y" options:legacy error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(structOrder, (@{ @"0" : @[ @"y", @ { @"x" : @"1" } ] }));
+}
+
 - (void)test_decode_qs_6_15_3_cumulative_list_limits {
   QsDecodeOptions* strict = [[QsDecodeOptions alloc] init];
   strict.comma = YES;
@@ -239,6 +279,14 @@
   XCTAssertEqualObjects(got, @"q=a+b");
 }
 
+- (void)test_encode_whatwg_format {
+  QsEncodeOptions* o = [self optsNoEncode];
+  o.encode = YES;
+  o.format = QsFormatWhatwg; // like URLSearchParams: space → "+", "*" kept, "~()" encoded
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ @"b c~*()" ]) options:o];
+  XCTAssertEqualObjects(got, @"a=b+c%7E*%28%29");
+}
+
 #pragma mark - 9) Comma list format round-trip flag
 
 - (void)test_encode_comma_list_roundtrip_flag {
@@ -267,6 +315,20 @@
   o.commaCompactNulls = YES;
   NSString* compact = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ payload ]) options:o];
   XCTAssertEqualObjects(compact, @"a=one,two");
+}
+
+- (void)test_encode_comma_list_encodes_each_element {
+  QsEncodeOptions* o = [QsEncodeOptions new];
+  o.listFormat = @(QsListFormatComma);
+
+  // Each element is encoded on its own and joined with a literal comma (qs 6.17.2).
+  NSArray* flat = @[ @"c,d", @"e f" ];
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ flat ]) options:o];
+  XCTAssertEqualObjects(got, @"a=c%2Cd,e%20f");
+
+  NSArray* nested = @[ @[ @"x", @"y" ], @"z" ];
+  got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ nested ]) options:o];
+  XCTAssertEqualObjects(got, @"a=x%2Cy,z");
 }
 
 #pragma mark - 10) allowDots vs encodeDotInKeys

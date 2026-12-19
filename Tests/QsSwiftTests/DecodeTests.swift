@@ -327,13 +327,21 @@ struct DecodeTests {
     }
   }
 
-  @Test("comma helper: listLimit 0 throws before scalar append")
-  func testParseListValue_ZeroLimitThrowsImmediately() {
+  @Test("comma helper: listLimit 0 allows a scalar but rejects growing a list (qs 6.17.0)")
+  func testParseListValue_ZeroLimitThrowsImmediately() throws {
+    // qs 6.17.0 (#627): a scalar is not a list, so it never exceeds a zero limit.
+    let scalar = try Decoder.parseListValue(
+      "value",
+      options: .init(listLimit: 0, throwOnLimitExceeded: true),
+      currentListLength: 0
+    )
+    #expect(scalar as? String == "value")
+
     #expect(throws: DecodeError.listLimitExceeded(limit: 0)) {
       _ = try Decoder.parseListValue(
         "value",
         options: .init(listLimit: 0, throwOnLimitExceeded: true),
-        currentListLength: 0
+        currentListLength: 1
       )
     }
   }
@@ -466,15 +474,15 @@ struct DecodeTests {
     #expect(overflow["3"] as? [String] == ["4", "5"])
   }
 
-  @Test("comma overflow appended after a duplicate remains nested")
-  func testComma_ListLimit_NonThrowingDuplicateKeyKeepsOverflowNested() throws {
+  @Test("comma overflow appended after a duplicate is flattened (qs 6.17.2)")
+  func testComma_ListLimit_NonThrowingDuplicateKeyFlattensOverflow() throws {
     let opts = DecodeOptions(listLimit: 1, comma: true, throwOnLimitExceeded: false)
     let r = try Qs.decode("a=x&a=b,c", options: opts)
     let a = asDictString(r["a"])
+    #expect(a?.count == 3)
     #expect((a?["0"] as? String) == "x")
-    let nested = asDictString(a?["1"])
-    #expect((nested?["0"] as? String) == "b")
-    #expect((nested?["1"] as? String) == "c")
+    #expect((a?["1"] as? String) == "b")
+    #expect((a?["2"] as? String) == "c")
   }
 
   @Test("comma overflow fallback still percent-decodes split elements")
@@ -506,8 +514,8 @@ struct DecodeTests {
     #expect((a?["1"] as? String) == "X:c")
   }
 
-  @Test("comma + iso entities collapses before soft overflow")
-  func testComma_ListLimit_NonThrowingOverflowIsoEntitiesCollapseFirst() throws {
+  @Test("comma + iso entities keep the list, which then overflows softly (qs 6.17.1)")
+  func testComma_ListLimit_NonThrowingOverflowIsoEntitiesPerElement() throws {
     let opts = DecodeOptions(
       listLimit: 1,
       charset: .isoLatin1,
@@ -516,7 +524,10 @@ struct DecodeTests {
       throwOnLimitExceeded: false
     )
     let r = try Qs.decode("a=1,%26%239786%3B", options: opts)
-    #expect(r["a"] as? String == "1,☺")
+    let a = asDictString(r["a"])
+    #expect(a?.count == 2)
+    #expect(a?["0"] as? String == "1")
+    #expect(a?["1"] as? String == "☺")
   }
 
   // MARK: - GHSA-w7fw-mjwx-w883 parity (qs PR #545 / v6.14.2)
@@ -599,23 +610,16 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.15.3: sparse scalar merges count numeric positions before compaction")
-  func qs6153_sparseScalarMergeCountsPositions() throws {
+  @Test("qs 6.17.2: sparse elements after a scalar count present elements (#649)")
+  func qs6172_sparseScalarMergeCountsElements() throws {
+    // qs 6.15.3 counted the holes of `a[2]` and overflowed; qs 6.17.2 counts two elements.
     let query = "a=x&a[2]=y"
 
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
-        query,
-        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true)
-      )
-    }
+    let strict = try Qs.decode(query, options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true))
+    #expect(asStrings(strict["a"]) == ["x", "y"])
 
     let soft = try Qs.decode(query, options: DecodeOptions(listLimit: 3))
-    let overflow = asDictString(soft["a"])
-    #expect(overflow?["0"] as? String == "x")
-    #expect(overflow?["3"] as? String == "y")
-    #expect(overflow?["1"] == nil)
-    #expect(overflow?["2"] == nil)
+    #expect(asStrings(soft["a"]) == ["x", "y"])
 
     let withinLimit = try Qs.decode(
       query,
@@ -628,7 +632,8 @@ struct DecodeTests {
   func qs6153_thresholdIndexOverflowMetadata() throws {
     let cases: [(String, Int, [String: String])] = [
       ("a[1]=x&a=y", 1, ["1": "x", "2": "y"]),
-      ("a=x&a[1]=y", 1, ["0": "x", "2": "y"]),
+      // qs 6.17.2: an index past listLimit keeps its key when a scalar comes first
+      ("a=x&a[1]=y", 1, ["0": "x", "1": "y"]),
       ("a[1]=x&a[]=y", 1, ["0": "y", "1": "x"]),
       ("a[0]=x&a=y", -1, ["0": "x", "1": "y"]),
       ("a=x&a[0]=y", -1, ["0": "x", "1": "y"]),
@@ -644,56 +649,101 @@ struct DecodeTests {
     }
   }
 
-  @Test("numeric bracket indices follow qs JavaScript number round trips")
-  func numericBracketIndicesFollowJavaScriptNumberRoundTrips() throws {
-    for index in ["9007199254740993", String(Int.max - 1), String(Int.max)] {
-      let query = "a[\(index)]=x&a=y"
+  @Test("canonical numeric bracket indices stop at 2^53 - 1 with checked overflow arithmetic (Decision D9)")
+  func canonicalNumericBracketIndicesStopAtMaxSafeInteger() throws {
+    // Keys >= 2^53 (including 9007199254740992 and 9007199254740994) stay ordinary string
+    // dictionary keys and are never rejected by throwOnLimitExceeded.
+    for index in [
+      "9007199254740992",
+      "9007199254740993",
+      "9007199254740994",
+      String(Int.max - 1),
+      String(Int.max),
+      "99999999999999999999999999",
+    ] {
       for shouldThrow in [false, true] {
-        let decoded = try Qs.decode(
-          query,
-          options: DecodeOptions(throwOnLimitExceeded: shouldThrow)
-        )
-        let values = try #require(decoded["a"] as? [Any])
+        let opts = DecodeOptions(throwOnLimitExceeded: shouldThrow)
+        let forward = try Qs.decode("a[\(index)]=x&a=y", options: opts)
+        let values = try #require(forward["a"] as? [Any])
         let indexed = try #require(values.first as? [String: Any])
-        #expect(indexed[index] as? String == "x")
-        #expect(values[1] as? String == "y")
+        #expect(indexed[index] as? String == "x", Comment(rawValue: index))
+        #expect(values[1] as? String == "y", Comment(rawValue: index))
+
+        let reverse = try Qs.decode("a=y&a[\(index)]=x", options: opts)
+        let reverseValues = try #require(reverse["a"] as? [Any])
+        #expect(reverseValues.first as? String == "y", Comment(rawValue: index))
+        let reverseIndexed = try #require(reverseValues[1] as? [String: Any])
+        #expect(reverseIndexed[index] as? String == "x", Comment(rawValue: index))
       }
     }
 
-    let roundedAppend = try Qs.decode("a[9007199254740994]=x&a=y")
-    let roundedMap = try #require(asDictString(roundedAppend["a"]))
-    #expect(roundedMap["9007199254740994"] as? String == "x")
-    #expect(roundedMap["9007199254740996"] as? String == "y")
+    // Repeated append after 2^53: stays a plain conflict list instead of JS float64 overwrite.
+    let twoAppendAboveCap = try Qs.decode("a[9007199254740992]=x&a=y&[a]=z")
+    #expect(
+      deepEqual(
+        twoAppendAboveCap,
+        ["a": [["9007199254740992": "x"], "y", "z"] as [Any]]
+      )
+    )
 
-    let repeatedIndex = try Qs.decode("a[9007199254740992]=x&a=y")
-    let repeatedMap = try #require(asDictString(repeatedIndex["a"]))
-    #expect(repeatedMap.count == 1)
-    #expect(repeatedMap["9007199254740992"] as? String == "y")
-
-    for index in ["9007199254740992", "9007199254740994"] {
-      #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
-        _ = try Qs.decode(
-          "a[\(index)]=x&a=y",
-          options: DecodeOptions(throwOnLimitExceeded: true)
-        )
-      }
+    // 2^53 - 1 is the maximum canonical index: triggers listLimit and increments without float64 loss.
+    #expect(throws: DecodeError.listLimitExceeded(limit: 20)) {
+      _ = try Qs.decode(
+        "a[9007199254740991]=x&a=y",
+        options: DecodeOptions(throwOnLimitExceeded: true)
+      )
     }
+
+    let twoAppendAtCap = try Qs.decode("a[9007199254740991]=x&a=y&[a]=z")
+    let twoAppendMap = try #require(asDictString(twoAppendAtCap["a"]))
+    #expect(twoAppendMap.count == 3)
+    #expect(twoAppendMap["9007199254740991"] as? String == "x")
+    #expect(twoAppendMap["9007199254740992"] as? String == "y")
+    #expect(twoAppendMap["9007199254740993"] as? String == "z")
+
+    // Explicit non-canonical key at 2^53 is preserved; append skips to 2^53 + 1.
+    let explicitBeforeAppend = try Qs.decode(
+      "a[9007199254740991]=x&a[9007199254740992]=kept&a=y"
+    )
+    let explicitBeforeMap = try #require(asDictString(explicitBeforeAppend["a"]))
+    #expect(explicitBeforeMap.count == 3)
+    #expect(explicitBeforeMap["9007199254740991"] as? String == "x")
+    #expect(explicitBeforeMap["9007199254740992"] as? String == "kept")
+    #expect(explicitBeforeMap["9007199254740993"] as? String == "y")
+
+    // Explicit non-canonical key arriving after generated 2^53 merges rather than overwriting.
+    let explicitAfterAppend = try Qs.decode(
+      "a[9007199254740991]=x&a=y&a[9007199254740992]=kept"
+    )
+    #expect(
+      deepEqual(
+        explicitAfterAppend,
+        [
+          "a": [
+            "9007199254740991": "x",
+            "9007199254740992": ["y", "kept"],
+          ] as [String: Any]
+        ]
+      )
+    )
   }
 
-  @Test("qs 6.15.3: overflow values merge with bracket assignments by index")
-  func qs6153_overflowValuesMergeWithBracketAssignments() throws {
+  @Test("qs 6.17.2: list values merged into an overflowed list are appended")
+  func qs6172_overflowValuesMergeWithBracketAssignments() throws {
+    // An overflow map stands for a list past listLimit, so a list merged into it appends after
+    // the highest index instead of merging into index 0 (qs 6.17.2, #670).
     let cases: [(String, [String: Any])] = [
       (
         "a=1,2&a[]=x",
-        ["0": ["1", "x"], "1": "2"]
+        ["0": "1", "1": "2", "2": "x"]
       ),
       (
         "a[]=x&a=1,2",
-        ["0": ["x", "1"], "1": "2"]
+        ["0": "x", "1": "1", "2": "2"]
       ),
       (
         "a=x&a=x&a[]=x",
-        ["0": ["x", "x"], "1": "x"]
+        ["0": "x", "1": "x", "2": "x"]
       ),
     ]
 
@@ -714,7 +764,7 @@ struct DecodeTests {
     #expect(
       NSDictionary(dictionary: sparseValue)
         .isEqual(
-          to: ["0": ["1", "x"], "1": "2", "2": "z"]
+          to: ["0": "1", "1": "2", "2": "z", "3": "x"]
         )
     )
   }
@@ -760,44 +810,34 @@ struct DecodeTests {
     #expect(inner["4"] as? String == "3")
   }
 
-  @Test("qs 6.15.3: sparse array collisions append before enforcing listLimit")
-  func qs6153_sparseArrayCollisionsAppendBeforeLimitEnforcement() throws {
+  @Test("qs 6.17.1: sparse array collisions count present elements against listLimit")
+  func qs6171_sparseArrayCollisionsCountPresentElements() throws {
+    // qs 6.15.3 counted the holes of the sparse list too and overflowed; qs 6.17.1 counts
+    // the three present elements, which fit a limit of 3.
     let query = "a[2]=1,2&a[]=1,2&a[0]=y"
-
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
+    for throwing in [false, true] {
+      let decoded = try Qs.decode(
         query,
-        options: DecodeOptions(listLimit: 3, comma: true, throwOnLimitExceeded: true)
+        options: DecodeOptions(listLimit: 3, comma: true, throwOnLimitExceeded: throwing)
       )
+      let list = try #require(decoded["a"] as? [Any])
+      try #require(list.count == 3)
+      #expect(list[0] as? [String] == ["1", "2"])
+      #expect(list[1] as? [String] == ["1", "2"])
+      #expect(list[2] as? String == "y")
     }
-
-    let decoded = try Qs.decode(
-      query,
-      options: DecodeOptions(listLimit: 3, comma: true)
-    )
-    let overflow = try #require(asDictString(decoded["a"]))
-    #expect((overflow["0"] as? [String]) == ["1", "2"])
-    #expect((overflow["2"] as? [String]) == ["1", "2"])
-    #expect(overflow["3"] as? String == "y")
   }
 
-  @Test("qs 6.15.3: sparse positions survive until cumulative limit enforcement")
-  func qs6153_sparsePositionsSurviveUntilCumulativeLimitEnforcement() throws {
+  @Test("qs 6.17.1: sparse positions do not count toward listLimit")
+  func qs6171_sparsePositionsDoNotCountTowardLimit() throws {
     let query = "a=x&a[1]&a[]=y"
-
-    #expect(throws: DecodeError.listLimitExceeded(limit: 3)) {
-      _ = try Qs.decode(
+    for throwing in [false, true] {
+      let decoded = try Qs.decode(
         query,
-        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: true)
+        options: DecodeOptions(listLimit: 3, throwOnLimitExceeded: throwing)
       )
+      #expect(asStrings(decoded["a"]) == ["x", "", "y"])
     }
-
-    let decoded = try Qs.decode(query, options: DecodeOptions(listLimit: 3))
-    let overflow = try #require(asDictString(decoded["a"]))
-    #expect(overflow["0"] as? String == "x")
-    #expect(overflow["1"] == nil)
-    #expect(overflow["2"] as? String == "")
-    #expect(overflow["3"] as? String == "y")
   }
 
   @Test("qs 6.15.3: numeric string and integer keys collide when lists are disabled")
@@ -834,17 +874,22 @@ struct DecodeTests {
     }
   }
 
-  @Test("qs 6.15.3: falsy scalar merges do not grow lists")
-  func qs6153_falsyScalarMergeDoesNotGrowList() throws {
-    let decoded = try Qs.decode(
-      "a[0]=x&a=",
-      options: DecodeOptions(listLimit: 1, throwOnLimitExceeded: true)
-    )
-    #expect(asStrings(decoded["a"]) == ["x"])
+  @Test("qs 6.17.2: falsy scalar merges grow lists like any value (#651)")
+  func qs6172_falsyScalarMergeGrowsList() throws {
+    // qs 6.15.3 dropped the empty value; qs 6.17.2 merges it, so it counts toward the limit.
+    #expect(throws: DecodeError.listLimitExceeded(limit: 1)) {
+      _ = try Qs.decode("a[0]=x&a=", options: DecodeOptions(listLimit: 1, throwOnLimitExceeded: true))
+    }
+    let soft = try Qs.decode("a[0]=x&a=", options: DecodeOptions(listLimit: 1))
+    let overflow = try #require(asDictString(soft["a"]))
+    #expect(overflow.count == 2)
+    #expect(overflow["0"] as? String == "x")
+    #expect(overflow["1"] as? String == "")
+    #expect(asStrings(try Qs.decode("a[0]=x&a=")["a"]) == ["x", ""])
   }
 
-  @Test("qs 6.15.3: numeric entities are interpreted before soft comma overflow")
-  func qs6153_numericEntitiesBeforeSoftCommaOverflow() throws {
+  @Test("qs 6.17.2: numeric entities keep the comma list, which is flattened on overflow")
+  func qs6172_numericEntitiesKeepCommaListBeforeSoftOverflow() throws {
     let decoded = try Qs.decode(
       "a=x&a=%26%239786%3B,%26%239787%3B",
       options: DecodeOptions(
@@ -855,8 +900,11 @@ struct DecodeTests {
       )
     )
     let overflow = try #require(asDictString(decoded["a"]))
+    // qs 6.17.1 nested the overflowed group; qs 6.17.2 flattens it after the existing value.
+    #expect(overflow.count == 3)
     #expect(overflow["0"] as? String == "x")
-    #expect(overflow["1"] as? String == "☺,☻")
+    #expect(overflow["1"] as? String == "☺")
+    #expect(overflow["2"] as? String == "☻")
   }
 
   @Test("qs 6.16: bracketed comma groups enforce inner and outer boundaries")
@@ -966,9 +1014,12 @@ struct DecodeTests {
     #expect(overflow?["0"] as? String == "x")
     #expect(overflow?["1"] as? String == "y")
 
+    // qs 6.17.0 (#627): a single scalar builds no list, so only the duplicate throws.
+    let single = try Qs.decode("a=x", options: DecodeOptions(listLimit: -1, throwOnLimitExceeded: true))
+    #expect(single["a"] as? String == "x")
     #expect(throws: DecodeError.listLimitExceeded(limit: -1)) {
       _ = try Qs.decode(
-        "a=x",
+        "a=x&a=y",
         options: DecodeOptions(listLimit: -1, throwOnLimitExceeded: true)
       )
     }
@@ -3000,12 +3051,10 @@ struct CharsetDecodeTests {
     #expect(r["foo"] as? String == "&#9786;")
   }
 
-  @Test(
-    "comma:true + ISO-8859-1 + interpretNumericEntities does not crash, yields single element"
-  )
-  func commaIsoDoesNotCrash() throws {
-    // a[]=<comma-joined>; numeric entity should turn into "☺", and because "[]=" was used,
-    // the library wraps the scalar into a single-element list.
+  @Test("comma:true + ISO-8859-1 + interpretNumericEntities preserves the comma list (qs 6.17.1)")
+  func commaIsoPreservesList() throws {
+    // a[]=<comma list>; each element is interpreted on its own, and because "[]=" was used
+    // the list is wrapped as one element.
     let r = try Qs.decode(
       "b&a[]=1,\(urlEncodedNumSmiley)",
       options: .init(charset: .isoLatin1, comma: true, interpretNumericEntities: true)
@@ -3013,7 +3062,7 @@ struct CharsetDecodeTests {
 
     #expect(r["b"] as? String == "")
     #expect((r["a"] as? [Any])?.count == 1)
-    #expect((r["a"] as? [Any])?.first as? String == "1,☺")
+    #expect(((r["a"] as? [Any])?.first as? [Any]) as? [String] == ["1", "☺"])
   }
 
   @Test("does not interpret numeric entities when charset is UTF-8 (even if flag set)")
@@ -3088,13 +3137,21 @@ struct Qs6152DecodeParityTests {
     #expect(legacyA?["d"] as? Bool == true)
   }
 
-  @Test("empty scalar object conflicts are ignored")
-  func emptyScalarObjectConflictsAreIgnored() throws {
+  @Test("qs 6.17.2: an empty or null scalar colliding with an object is kept (#651)")
+  func emptyScalarObjectConflictsAreKept() throws {
+    // qs 6.17.2 merges falsy values instead of dropping them, so the strictMerge conflict
+    // keeps both sides (earlier versions ignored the empty value).
     let empty = try Qs.decode("a[b]=c&a=")
-    #expect((empty["a"] as? [String: Any])?["b"] as? String == "c")
+    let emptyList = try #require(empty["a"] as? [Any])
+    #expect(emptyList.count == 2)
+    #expect((emptyList.first as? [String: Any])?["b"] as? String == "c")
+    #expect(emptyList.last as? String == "")
 
     let strictNull = try Qs.decode("a[b]=c&a", options: .init(strictNullHandling: true))
-    #expect((strictNull["a"] as? [String: Any])?["b"] as? String == "c")
+    let nullList = try #require(strictNull["a"] as? [Any])
+    #expect(nullList.count == 2)
+    #expect((nullList.first as? [String: Any])?["b"] as? String == "c")
+    #expect(nullList.last is NSNull)
   }
 
   @Test("allowDots is normalized before depth zero")
@@ -4660,10 +4717,9 @@ struct DecodeOptionsCustomDecoderParity {
     #expect(r["42"] as? String == "v")
   }
 
-  // Note: The Kotlin test that asserts constructor-time validation throwing for
-  // (allowDots=false, decodeDotInKeys=true) is not portable here because Swift enforces
-  // it via a precondition (crash), not a throwable initializer. We already cover this
-  // invalid combo in other suites by marking such tests disabled.
+  // Note: Kotlin rejects (allowDots=false, decodeDotInKeys=true) when the options are built;
+  // Swift's initializer cannot throw, so decoding with them throws
+  // `DecodeError.decodeDotInKeysRequiresAllowDots` instead (see DecodeOptionsValidationTests).
 }
 
 // MARK: - Encoded dot behavior in keys (%2E / %2e) — comprehensive coverage
@@ -4759,17 +4815,15 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((r["a"] as? [String: Any])?["."] as? String) == "x")
   }
 
-  /// Invalid combination (decodeDotInKeys=true while allowDots=false) is enforced by a precondition
-  /// in DecodeOptions init; cannot be caught here. See dedicated disabled test below.
-  @Test(
-    "allowDots=false, decodeDotInKeys=true is invalid (precondition in initializer)",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  /// Invalid combination (decodeDotInKeys=true while allowDots=false): decoding throws.
+  @Test("allowDots=false, decodeDotInKeys=true is invalid (decoding throws)")
   func parity_invalidCombo_PRECONDITION() throws {
-    _ = try Qs.decode(
-      "a[%2e]=x",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a[%2e]=x",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bare-key (no '='): behavior matches key decoding path")
@@ -4848,16 +4902,14 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((r["a"] as? [String: Any])?["b"] as? String) == "c")
   }
 
-  // NOTE: intentionally disabled — this combination violates a precondition in the initializer
-  @Test(
-    "allowDots=false, decodeDotInKeys=true is invalid",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  @Test("allowDots=false, decodeDotInKeys=true is invalid")
   func parity_invalidCombo() throws {
-    _ = try Qs.decode(
-      "a%2Eb=c",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a%2Eb=c",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bracket segment: maps to '.' when decodeDotInKeys=true (case-insensitive)")
@@ -4932,16 +4984,14 @@ struct EncodedDotKeyBehaviorTests {
     #expect(((a?["b[c]"] as? [String: Any])?["e"] as? String) == "x")
   }
 
-  // NOTE: intentionally disabled — this combination violates a precondition in the initializer
-  @Test(
-    "mixed-case encoded brackets + encoded dot with allowDots=false & decodeDotInKeys=true throws",
-    .enabled(if: false, "initializer precondition; cannot be caught with #expect(throws:)")
-  )
+  @Test("mixed-case encoded brackets + encoded dot with allowDots=false & decodeDotInKeys=true throws")
   func parity_mixedCase_invalidCombo_throws() throws {
-    _ = try Qs.decode(
-      "a%5Bb%5D%5Bc%5D%2Ed=x",
-      options: .init(allowDots: false, decodeDotInKeys: true)
-    )
+    #expect(throws: DecodeError.decodeDotInKeysRequiresAllowDots) {
+      try Qs.decode(
+        "a%5Bb%5D%5Bc%5D%2Ed=x",
+        options: .init(allowDots: false, decodeDotInKeys: true)
+      )
+    }
   }
 
   @Test("bracket then encoded dot to next segment with allowDots=true")
@@ -4957,7 +5007,9 @@ struct EncodedDotKeyBehaviorTests {
   func parity_topLevel_encodedDot_then_bracket() throws {
     let opt = DecodeOptions(allowDots: true, decodeDotInKeys: true)
     let r = try Qs.decode("a%2E[b]=x", options: opt)
-    #expect(((r["a"] as? [String: Any])?["b"] as? String) == "x")
+    // A dot before a bracket stays in the parent key, as in qs: {"a.": {"b": "x"}}.
+    #expect(((r["a."] as? [String: Any])?["b"] as? String) == "x")
+    #expect(r["a"] == nil)
   }
 
   @Test("top-level lowercase encoded dot splits when allowDots=true (decodeDotInKeys=false)")
