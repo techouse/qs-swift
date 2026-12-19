@@ -117,6 +117,29 @@ struct DecodeNumericEntitiesTests {
     #expect(list[3] as? String == "A")
   }
 
+  @Test("stringifies a truthy NSNumber decoder result that no Swift number type holds")
+  func wideNSNumberDecoderResult() throws {
+    // UInt64.max fits none of Bool, Int and Double exactly, so its truthiness comes from the
+    // NSNumber itself. Node qs 6.17.2 with a BigInt, the JavaScript counterpart:
+    //   qs.parse('a=big', {charset: 'iso-8859-1', interpretNumericEntities: true,
+    //     decoder: (s, d, c, t) => (t === 'value' ? 18446744073709551615n : d(s, d, c))})
+    //   -> {a: '18446744073709551615'}
+    let options = DecodeOptions(
+      decoder: { str, charset, kind in
+        if kind == .value, str == "big" { return NSNumber(value: UInt64.max) }
+        return Utils.decode(str, charset: charset ?? .isoLatin1)
+      },
+      charset: .isoLatin1,
+      interpretNumericEntities: true
+    )
+    let scalar = try Qs.decode("a=big", options: options)
+    #expect(scalar["a"] as? String == "18446744073709551615")
+    let list = try #require(try Qs.decode("a=big,%26%2365%3B", options: options.copy(comma: true))["a"] as? [Any])
+    #expect(list.count == 2)
+    #expect(list[0] as? String == "18446744073709551615")
+    #expect(list[1] as? String == "A")
+  }
+
   // MARK: - qs 6.17.1: code points above U+FFFF
 
   @Test("decodes numeric entities above U+FFFF")
