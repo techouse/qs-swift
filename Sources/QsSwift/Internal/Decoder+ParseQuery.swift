@@ -46,6 +46,11 @@ extension QsSwift.Decoder {
     var obj: OrderedDictionary<String, Any> = [:]
     // Keys whose value an earlier duplicate combine built (see `DecodeMerge.combine(_:_:options:firstIsOwned:)`).
     var combinedKeys = Set<String>()
+    let trackFold = options.duplicates == .combine && options.parseLists
+    var logKeys: [String] = []
+    var logValues: [Any] = []
+    var hasBracketKey = false
+    var hasPair = false
 
     // Strip "?" if requested (do not globally normalize %5B/%5D; normalize only within the key slice).
     let cleanStr =
@@ -168,6 +173,13 @@ extension QsSwift.Decoder {
         value = DecodeList([value])
       }
 
+      // Logged before soft comma-overflow promotion below, since later duplicates grow an
+      // overflow map in place (upstream Node `qs` commit `0ca5fa89`).
+      if trackFold {
+        logKeys.append(key)
+        logValues.append(value)
+      }
+
       // Match qs ordering: numeric-entity interpretation may collapse a comma
       // list to a scalar before the soft list limit is applied. Bracketed
       // comma groups are wrapped first, so each group counts as one element.
@@ -191,8 +203,22 @@ extension QsSwift.Decoder {
           combinedKeys.remove(key)
         }
       } else {
+        if trackFold && !hasPair {
+          if key.hasSuffix("[]") {
+            hasBracketKey = true
+            if key.count > 2 {
+              hasPair = obj[String(key.dropLast(2))] != nil
+            }
+          } else if hasBracketKey {
+            hasPair = obj[key + "[]"] != nil
+          }
+        }
         obj[key] = value
       }
+    }
+
+    if hasPair {
+      try foldBracketSpellings(&obj, logKeys: logKeys, logValues: logValues, options: options)
     }
 
     return obj

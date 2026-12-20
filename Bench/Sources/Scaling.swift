@@ -37,6 +37,14 @@ private func decodeWorkload(
 let scalingWorkloads: [ScalingWorkload] = [
   decodeWorkload("duplicates a=1&a=2…") { "a=\($0)" },
   decodeWorkload("push a[]=…") { "a[]=\($0)" },
+  decodeWorkload("folded hot pair a=/a[]=…") { $0 % 2 == 0 ? "a=\($0)" : "a[]=\($0)" },
+  ScalingWorkload(name: "folded many pairs k0…kn + k0[]…kn[]") { size in
+    let half = size / 2
+    let input =
+      (0..<half).map { "k\($0)=\($0)" }
+      + (0..<half).map { "k\($0)[]=\($0 + half)" }
+    _ = try Qs.decode(input.joined(separator: "&"), options: unlimited())
+  },
   decodeWorkload("indexed a[0]…a[n]") { "a[\($0)]=\($0)" },
   ScalingWorkload(name: "reversed a[n]…a[0]") { size in
     _ = try Qs.decode(query(size) { "a[\(size - 1 - $0)]=\($0)" }, options: unlimited())

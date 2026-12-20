@@ -690,4 +690,22 @@
   XCTAssertTrue([encoded hasSuffix:@"=x"]);
 }
 
+#pragma mark - 23) Decode: plain and [] spellings keep arrival order (upstream 0ca5fa89)
+
+- (void)test_decode_plain_and_bracket_spellings_keep_arrival_order {
+  NSError* err = nil;
+  NSDictionary* m1 = [Qs decode:@"a=1&a[]=2&a=3" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m1[@"a"], (@[ @"1", @"2", @"3" ]));
+
+  NSDictionary* m2 = [Qs decode:@"5[]=x&b=1&5=y" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m2[@"5"], (@[ @"x", @"y" ]));
+  XCTAssertEqualObjects(m2[@"b"], @"1");
+
+  NSDictionary* m3 = [Qs decode:@"__proto__[]=x&__proto__=y&__proto__[]=z" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m3[@"__proto__"], (@[ @"x", @"y", @"z" ]));
+}
+
 @end
