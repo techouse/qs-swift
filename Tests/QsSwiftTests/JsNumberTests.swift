@@ -143,7 +143,7 @@ struct JsNumberTests {
     )
     #expect(
       try Qs.encode(data, options: EncodeOptions(listFormat: .comma))
-        == "a=100000000000000000000%2C1e-7%2C2.5"
+        == "a=100000000000000000000,1e-7,2.5"
     )
   }
 

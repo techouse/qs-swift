@@ -52,6 +52,9 @@ public struct EncodeOptions: @unchecked Sendable {
   /// Note: The encoder is used only when `encode == true`.
   private let encoder: ValueEncoder?
 
+  /// Whether a custom `encoder` was supplied.
+  internal var hasCustomEncoder: Bool { encoder != nil }
+
   /// A custom serializer for `Date` values. If `nil`, an ISO-8601 formatter is used.
   private let dateSerializer: DateSerializer?
 
@@ -194,9 +197,6 @@ public struct EncodeOptions: @unchecked Sendable {
     depth: Int = .max,
     sort: Sorter? = nil
   ) {
-    // Validate charset (.utf8 or .isoLatin1)
-    precondition(charset == .utf8 || charset == .isoLatin1, "Invalid charset")
-
     self.encoder = encoder
     self.dateSerializer = dateSerializer
     self.listFormat = listFormat

@@ -18,6 +18,8 @@ extension DecodeError: LocalizedError, CustomNSError {
     case .listLimitExceeded: return 3
     case .depthExceeded: return 4
     case .emptyDelimiter: return 5
+    case .decodeDotInKeysRequiresAllowDots: return 6
+    case .unsupportedCharset: return 7
     }
   }
 
@@ -25,7 +27,7 @@ extension DecodeError: LocalizedError, CustomNSError {
     switch self {
     case .parameterLimitNotPositive:
       return [:]
-    case .emptyDelimiter:
+    case .emptyDelimiter, .decodeDotInKeysRequiresAllowDots, .unsupportedCharset:
       return [:]
 
     case .parameterLimitExceeded(let limit),

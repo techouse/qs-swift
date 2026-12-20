@@ -30,13 +30,13 @@ API closely and adds a few conveniences for Obj‑C style usage.
 ```swift
 // Package.swift (consumer)
 dependencies: [
-  .package(url: "https://github.com/techouse/qs-swift", from: "1.5.0")
+  .package(url: "https://github.com/techouse/qs-swift", from: "2.0.0")
 ],
 targets: [
   .target(
       name: "YourApp",
       dependencies: [
-        .product(name: "QsObjC", package: "QsSwift") // Objective‑C bridge
+        .product(name: "QsObjC", package: "qs-swift") // Objective‑C bridge
       ]
   )
 ]
@@ -106,8 +106,8 @@ QsEncodeOptions *o = [QsEncodeOptions new];
 o.addQueryPrefix = YES;                 // ?a=b
 o.delimiter = @";";                      // a=b;c=d
 
-// Format: RFC 3986 (default) or RFC 1738
-o.format = QsFormatRFC3986;             // or QsFormatRFC1738
+// Format: RFC 3986 (default), RFC 1738 or WHATWG
+o.format = QsFormatRfc3986;             // or QsFormatRfc1738, QsFormatWhatwg
 
 // Keys/values percent-encoding control
 o.encode = YES;                         // default YES; NO passes tokens as-is
@@ -122,7 +122,7 @@ o.encodeDotInKeys = NO;                 // rewrite literal key dots; also enable
 //    QsListFormatBrackets => a[]=1&a[]=2
 //    QsListFormatIndices  => a[0]=1&a[1]=2
 //    QsListFormatRepeatKey=> a=1&a=2
-//    QsListFormatComma    => a=1,2 (see commaRoundTrip)
+//    QsListFormatComma    => a=1,2 (each element encoded, joined by a literal comma; see commaRoundTrip)
 o.listFormat      = QsListFormatIndices;
 o.indices         = @(YES);              // only used when listFormat is nil (deprecated)
 o.allowEmptyLists = NO;
@@ -224,9 +224,15 @@ d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
 //   d.delimiter = [QsDelimiter semicolon];
 // Regex delimiters
 //   d.delimiter = [QsDelimiter commaOrSemicolon];
-
-> **Note (ISO‑8859‑1 + `interpretNumericEntities` + `comma`)**: When you explicitly use `a[]=` with `comma:YES`, a token like `a[]=1,&#9786;` decodes as a **single element** array `[@"1,☺"]` — the scalar is kept together and numeric entities are interpreted. This matches the Swift port’s semantics and avoids surprising splits when brackets specify the array.
 ```
+
+With ISO-8859-1, `interpretNumericEntities = YES` and `comma = YES`, the decoder interprets
+entities after splitting each group. For example, `a[]=1,%26%239786%3B` gives
+`@[ @[ @"1", @"☺" ] ]` under `a`. A lone surrogate or an entity above U+10FFFF becomes U+FFFD.
+
+When sending comma lists, split the raw value on literal commas before percent-decoding each item.
+For example, `a=c%2Cd,e` represents `@[ @"c,d", @"e" ]`. The bridge keeps its existing dot option
+behavior. Setting `decodeDotInKeys = YES` also enables dot paths, even when `allowDots` is `NO`.
 
 ### Error handling
 

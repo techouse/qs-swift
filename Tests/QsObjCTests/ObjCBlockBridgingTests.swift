@@ -77,6 +77,24 @@
       #expect(seenFormat1738?.intValue == 1)  // .rfc1738
     }
 
+    @Test(
+      "objc-encode: valueEncoder block receives the raw code of every format",
+      arguments: [FormatObjC.rfc3986.rawValue, FormatObjC.rfc1738.rawValue, FormatObjC.whatwg.rawValue]
+    )
+    func objc_valueEncoderFormatCode(_ rawFormat: Int) throws {
+      let format = try #require(FormatObjC(rawValue: rawFormat))
+      var seenFormats: [NSNumber?] = []
+      _ = encode(["k": "v"]) { options in
+        options.format = format
+        options.valueEncoderBlock = { value, _, code in
+          seenFormats.append(code)
+          return (value as? String ?? "") as NSString
+        }
+      }
+      #expect(seenFormats.count == 2)  // the key, then the value
+      #expect(seenFormats.allSatisfy { $0?.intValue == format.rawValue })
+    }
+
     // MARK: - dateSerializerBlock
 
     @Test("objc-encode: custom dateSerializer block is used")

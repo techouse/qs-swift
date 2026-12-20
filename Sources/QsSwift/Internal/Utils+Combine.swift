@@ -28,6 +28,7 @@ extension Utils {
   }
 
   /// Combines two objects while honoring list limits; may throw or return an overflow map.
+  /// - Note: Value-level helper; `Qs.decode` uses `DecodeMerge.combine`.
   /// - Returns: `[Any?]` when within limit, or `[AnyHashable: Any]` when exceeded.
   @usableFromInline
   static func combine(_ first: Any?, _ second: Any?, options: DecodeOptions) throws -> Any {
