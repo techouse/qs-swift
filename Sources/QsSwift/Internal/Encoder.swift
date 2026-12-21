@@ -179,8 +179,19 @@ internal enum Encoder {
           obj = config.serializeDate?(date) ?? iso8601().string(from: date)
         } else if config.isCommaListFormat, let iterable = obj as? [Any] {
           // Dates inside nested lists are serialized too (qs `serializeJoinedDates`).
+          // Share one per-pass identity cache across top-level elements only when the outer
+          // sequence itself is a trusted Swift array or built-in Foundation array, and release
+          // all cached references deterministically before rendering or custom encoders run.
+          let prepState: CommaList.DatePrepState? =
+            CommaList.isTrustedTopLevelSequence(obj) ? CommaList.DatePrepState() : nil
+          defer { prepState?.invalidate() }
           obj = try iterable.map { element -> Any in
-            try CommaList.serializingDates(element, depth: frame.depth - depth + 1, maxDepth: config.maxDepth) { date in
+            try CommaList.serializingDates(
+              element,
+              depth: frame.depth - depth + 1,
+              maxDepth: config.maxDepth,
+              state: prepState
+            ) { date in
               config.serializeDate?(date) ?? iso8601().string(from: date)
             }
           }
