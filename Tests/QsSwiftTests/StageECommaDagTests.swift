@@ -368,18 +368,33 @@ struct StageECommaDagTests {
 
   final class MutatingNSDate: NSDate, @unchecked Sendable {
     private let underlying: TimeInterval
-    private let onRead: @Sendable () -> Void
+    private var onRead: (@Sendable () -> Void)?
     private let lock = NSLock()
     private var fired = false
 
-    init(timeIntervalSinceReferenceDate ti: TimeInterval, onRead: @escaping @Sendable () -> Void) {
-      self.underlying = ti
-      self.onRead = onRead
-      super.init()
-    }
+    #if os(Linux)
+      required init(timeIntervalSinceReferenceDate ti: TimeInterval) {
+        self.underlying = ti
+        super.init(timeIntervalSinceReferenceDate: ti)
+      }
+    #else
+      override init(timeIntervalSinceReferenceDate ti: TimeInterval) {
+        self.underlying = ti
+        super.init()
+      }
+    #endif
 
     required init?(coder: NSCoder) {
       fatalError("init(coder:) has not been implemented")
+    }
+
+    static func make(
+      timeIntervalSinceReferenceDate ti: TimeInterval,
+      onRead: @escaping @Sendable () -> Void
+    ) -> MutatingNSDate {
+      let d = MutatingNSDate(timeIntervalSinceReferenceDate: ti)
+      d.onRead = onRead
+      return d
     }
 
     override var timeIntervalSinceReferenceDate: TimeInterval {
@@ -400,7 +415,7 @@ struct StageECommaDagTests {
     let d2 = Date(timeIntervalSince1970: 86_400)
     let sib = NSMutableArray(array: Array(repeating: "k" as NSString, count: 20))
     let sibBox = MutableArrayBox(sib)
-    let evilDate = MutatingNSDate(timeIntervalSinceReferenceDate: 0) {
+    let evilDate = MutatingNSDate.make(timeIntervalSinceReferenceDate: 0) {
       sibBox.array.add(d2)
     }
     let counter = CounterBox()
