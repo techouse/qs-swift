@@ -104,6 +104,11 @@ struct StageECommaDagTests {
     }
   }
 
+  private static func isSameObject(_ value: Any?, _ expected: AnyObject) -> Bool {
+    guard let value, type(of: value) is AnyClass, let obj = value as? AnyObject else { return false }
+    return obj === expected
+  }
+
   private static func makeMutableDag(depth: Int, leaf: Any = "x" as NSString) -> NSMutableArray {
     var node = NSMutableArray(object: leaf)
     for _ in 0..<depth {
@@ -131,7 +136,7 @@ struct StageECommaDagTests {
       let out = try Qs.encode(["a": [dag]], options: options)
       #expect(out == "a=.")
       #expect(recorder.values.count == 1)
-      #expect((recorder.values[0] as AnyObject) === dag)
+      #expect(Self.isSameObject(recorder.values[0], dag))
     }
 
     @Test("Darwin: stored NSMutableArray self-cycle and indirect cycle are never cached")
@@ -175,7 +180,7 @@ struct StageECommaDagTests {
     #expect(out == "a=" + Array(repeating: ".", count: 40).joined(separator: ","))
     #expect(recorder.values.count == 40)
     for item in recorder.values {
-      #expect((item as AnyObject) === child)
+      #expect(Self.isSameObject(item, child))
     }
   }
 
@@ -263,7 +268,7 @@ struct StageECommaDagTests {
       let out = try Qs.encode(["a": [shared, d1, shared] as [Any]], options: options)
       #expect(out == "a=.,.,.")
       #expect(counter.count == 2)
-      #expect((captured.values[0] as AnyObject) === shared)
+      #expect(Self.isSameObject(captured.values[0], shared))
       #expect(captured.values[1] as? String == "T1")
       let second = try #require(captured.values[2] as? [Any])
       #expect(second.count == initialCount + 1)
@@ -337,9 +342,9 @@ struct StageECommaDagTests {
       )
     )
     #expect(outEq == "a=.,.")
-    #expect((seen.values[0] as AnyObject) === e1)
-    #expect((seen.values[1] as AnyObject) === e2)
-    #expect((seen.values[0] as AnyObject) !== (seen.values[1] as AnyObject))
+    #expect(Self.isSameObject(seen.values[0], e1))
+    #expect(Self.isSameObject(seen.values[1], e2))
+    #expect(!Self.isSameObject(seen.values[0], e2))
 
     let payload = Data("hi".utf8)
     let specialItems: [Any] =
