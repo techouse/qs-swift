@@ -1,43 +1,61 @@
 import Foundation
 
-/// Strong-referenced cache entry for a clean trusted Foundation array.
+/// Strong-referenced cache entry for a clean built-in Foundation array.
 internal struct CommaCleanEntry {
   let container: NSArray
   let maxSubtreeDepth: Int
 }
 
-/// Zero-bridging unwrapper for boxed `Optional<T>` values stored inside `Any`.
-internal protocol OptionalUnwrappable {
-  var unwrappedAny: Any? { get }
-}
-
-extension Optional: OptionalUnwrappable {
-  var unwrappedAny: Any? { self }
-}
-
 extension CommaList {
-  /// Minimum traversed work before caching a clean trusted Foundation array identity.
+  /// Minimum traversed work before caching a clean Foundation array identity.
   static let minCacheSubtreeWork = 16
 
-  #if !os(Linux)
-    /// Runtime class identities of trusted concrete Foundation array cluster members on Darwin.
-    /// Excludes custom `NSArray`/`NSMutableArray` subclasses and `Swift.__SwiftDeferredNSArray`.
-    private static let trustedFoundationArrayClasses: Set<ObjectIdentifier> = {
-      let s1 = "a" as NSString
-      let s2 = "b" as NSString
-      let samples: [NSArray] = [
-        NSArray(),
-        NSArray(object: s1),
-        NSArray(array: [s1, s2]),
-        NSMutableArray(),
-        NSMutableArray(array: [s1, s2]),
-      ]
-      return Set(samples.compactMap { object_getClass($0).map(ObjectIdentifier.init) })
-    }()
-  #endif
+  /// How the COMMA date preparation may treat a value of a known exact dynamic type.
+  internal enum MemoKind {
+    /// A scalar whose reference casts (`as? Date`, `is String`, `isList`) run no user code.
+    case leaf
+    /// A native Swift `[Any]` or `[String]`: walked as in the reference, never memoised.
+    case swiftArray
+    /// A built-in Foundation array class (never a subclass): its identity may be memoised.
+    case foundationArray
+  }
 
-  /// Per-pass identity cache of finished, acyclic, unchanged, callback-free trusted Foundation
-  /// arrays together with their maximum non-empty subtree depth.
+  /// Exact dynamic types, keyed by metatype identity, that run no user code under the reference
+  /// walk's casts. Foundation entries are the runtime classes of sampled built-in instances, so
+  /// custom subclasses, Swift bridge wrappers such as `__SwiftDeferredNSArray`, `Optional`
+  /// boxes and every other type stay unknown. No cast is used to classify a value.
+  static let memoKinds: [ObjectIdentifier: MemoKind] = {
+    var kinds: [ObjectIdentifier: MemoKind] = [:]
+    func add(_ type: Any.Type, _ kind: MemoKind) {
+      let id = ObjectIdentifier(type)
+      if kinds[id] == nil { kinds[id] = kind }
+    }
+    for type in [String.self, Int.self, Double.self, Bool.self] as [Any.Type] { add(type, .leaf) }
+    add([Any].self, .swiftArray)
+    add([String].self, .swiftArray)
+    let longText = String(repeating: "x", count: 64)
+    let leaves: [Any] = [
+      NSString(string: "a"), NSString(string: longText), NSString(string: "\u{e9}\u{1F600}"),
+      NSMutableString(string: "a"),
+      String("a") as NSString, longText as NSString, "\u{e9}\u{1F600}" as NSString,
+      NSNumber(value: 1), NSNumber(value: Int64.max), NSNumber(value: 1.5), NSNumber(value: true),
+      1 as NSNumber, Int64.max as NSNumber, 1.5 as NSNumber, true as NSNumber,
+      NSNull(),
+    ]
+    for leaf in leaves { add(type(of: leaf), .leaf) }
+    let s1 = NSString(string: "a")
+    let s2 = NSString(string: "b")
+    let arrays: [Any] = [
+      NSArray(), NSArray(object: s1), NSArray(array: [s1, s2]),
+      NSMutableArray(), NSMutableArray(array: [s1, s2]),
+    ]
+    for array in arrays { add(type(of: array), .foundationArray) }
+    return kinds
+  }()
+
+  /// Per-pass identity cache of finished, acyclic, unchanged built-in Foundation arrays together
+  /// with their maximum non-empty subtree depth. Once any unknown value is met the cache is
+  /// cleared and stays off for the rest of the pass.
   internal final class DatePrepState {
     var clean: [ObjectIdentifier: CommaCleanEntry] = [:]
     var cacheDisabled = false
@@ -51,6 +69,7 @@ extension CommaList {
   /// Frame state for iterative `CommaList.serializingDates` traversal.
   internal struct DateFrame {
     let original: Any
+    /// The array itself when it is a built-in Foundation array that may be memoised.
     let nsArray: NSArray?
     let items: [Any]
     let identity: ObjectIdentifier?
@@ -58,23 +77,38 @@ extension CommaList {
     var acceptedCount = 0
     var mapped: [Any]?
     var changed = false
-    var cacheable: Bool
     var work = 1
     var maxSubtreeDepth: Int
 
-    init(
-      original: Any,
-      nsArray: NSArray?,
-      items: [Any],
-      identity: ObjectIdentifier?,
-      cacheable: Bool
-    ) {
+    init(original: Any, nsArray: NSArray?, items: [Any], identity: ObjectIdentifier?) {
       self.original = original
       self.nsArray = nsArray
       self.items = items
       self.identity = identity
-      self.cacheable = cacheable
       self.maxSubtreeDepth = items.isEmpty ? 0 : 1
+    }
+
+    /// Starts the rebuilt list from the elements accepted so far. Every one of them is either
+    /// a list, whose reference value is itself, or an inert leaf, whose reference value is
+    /// recomputed here without running user code: an unknown leaf materializes on acceptance.
+    mutating func materialize() {
+      guard mapped == nil else { return }
+      var out: [Any] = []
+      out.reserveCapacity(items.count)
+      let kinds = CommaList.memoKinds
+      for item in items[..<acceptedCount] {
+        if kinds[ObjectIdentifier(type(of: item))] == .leaf {
+          out.append(CommaList.referenceLeaf(item) { _ in "" })
+        } else {
+          out.append(item)
+        }
+      }
+      mapped = out
+    }
+
+    mutating func acceptInertLeaf(_ item: Any) {
+      if mapped != nil { mapped?.append(CommaList.referenceLeaf(item) { _ in "" }) }
+      acceptedCount += 1
     }
 
     mutating func acceptUnchanged(_ item: Any) {
@@ -83,30 +117,11 @@ extension CommaList {
     }
 
     mutating func acceptChanged(_ item: Any) {
-      if mapped == nil {
-        var out: [Any] = []
-        out.reserveCapacity(items.count)
-        if acceptedCount > 0 { out.append(contentsOf: items[..<acceptedCount]) }
-        mapped = out
-      }
+      materialize()
       mapped?.append(item)
       changed = true
-      cacheable = false
       acceptedCount += 1
     }
-  }
-
-  /// Whether `value` is a trusted built-in Foundation array class (never a custom subclass or
-  /// deferred Swift bridge wrapper).
-  @inline(__always)
-  static func isTrustedFoundationArray(_ array: NSArray) -> Bool {
-    #if os(Linux)
-      let arrayType = type(of: array)
-      return arrayType === NSArray.self || arrayType === NSMutableArray.self
-    #else
-      guard let cls = object_getClass(array) else { return false }
-      return trustedFoundationArrayClasses.contains(ObjectIdentifier(cls))
-    #endif
   }
 
   /// Whether `value` is safe to share a `DatePrepState` across its top-level elements.
@@ -114,25 +129,8 @@ extension CommaList {
   static func isTrustedTopLevelSequence(_ value: Any?) -> Bool {
     guard let value else { return false }
     if type(of: value) is AnyClass {
-      guard let array = value as? NSArray else { return false }
-      return isTrustedFoundationArray(array)
+      return memoKinds[ObjectIdentifier(type(of: value))] == .foundationArray
     }
     return value is [Any]
-  }
-
-  @inline(__always)
-  static func isInertScalar(_ value: Any) -> Bool {
-    value is String || value is NSString || value is Int || value is Double || value is Float
-      || value is Bool || value is NSNumber || value is NSNull || value is Data || value is NSData
-  }
-
-  @inline(__always)
-  static func unwrapOptional(_ value: Any) -> Any? {
-    var current = value
-    while let opt = current as? OptionalUnwrappable {
-      guard let inner = opt.unwrappedAny else { return nil }
-      current = inner
-    }
-    return current
   }
 }

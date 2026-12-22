@@ -7,6 +7,30 @@
 @interface ObjCBridgeExtrasTests : XCTestCase
 @end
 
+#pragma mark - Stage E COMMA memo fixture
+
+// A custom NSString whose -length appends a date to a 20-item sibling array once. A Swift
+// `is String` test on it reads -length, so the encoder must not reuse a memoised walk of the
+// sibling after this string has been classified.
+static NSMutableArray* QsStageETarget;
+static NSUInteger QsStageELengthCalls;
+
+@interface QsStageELengthHookString : NSString
+@end
+
+@implementation QsStageELengthHookString
+- (NSUInteger)length {
+  QsStageELengthCalls += 1;
+  if (QsStageETarget.count == 20) {
+    [QsStageETarget addObject:[NSDate dateWithTimeIntervalSince1970:0]];
+  }
+  return 1;
+}
+- (unichar)characterAtIndex:(NSUInteger)index {
+  return 'x';
+}
+@end
+
 @implementation ObjCBridgeExtrasTests
 
 #pragma mark - Helpers
@@ -706,6 +730,26 @@
   NSDictionary* m3 = [Qs decode:@"__proto__[]=x&__proto__=y&__proto__[]=z" options:nil error:&err];
   XCTAssertNil(err);
   XCTAssertEqualObjects(m3[@"__proto__"], (@[ @"x", @"y", @"z" ]));
+}
+
+#pragma mark - 16) Stage E COMMA memo: a bridged scalar mutating a memoised sibling
+
+- (void)test_comma_memo_custom_string_bridge_mutating_sibling_is_observed {
+  NSMutableArray* sibling = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 20; i++) [sibling addObject:@"x"];
+  NSMutableArray* other = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 20; i++) [other addObject:@"x"];
+  QsStageETarget = sibling;
+  QsStageELengthCalls = 0;
+  [other addObject:[QsStageELengthHookString new]];
+
+  NSString* trace = [QsStageECommaProbe encodeTrace:@[ sibling, other, sibling, other ] sibling:sibling];
+  QsStageETarget = nil;
+
+  // Reference (476d2b8f) behaviour: the sibling is rebuilt after the string appended a date.
+  XCTAssertEqualObjects(trace, @"a=S,A,R,A | S,A,R,A | calls=1");
+  XCTAssertEqual(sibling.count, (NSUInteger)21);
+  XCTAssertTrue(QsStageELengthCalls > 0);
 }
 
 @end

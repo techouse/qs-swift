@@ -298,7 +298,7 @@ struct StageECommaDagTests {
       options: comma.copy(encoder: { _, _, _ in "." }, encodeValuesOnly: true)
     )
     #expect(out == "a=.,.")
-    #expect(counting.reads == 40)
+    #expect(counting.reads == 80)  // The reference walk reads each slot twice per occurrence.
 
     // Mutating custom NSArray subclass invalidates previously cached 20-element sibling without Date!
     let sib = NSMutableArray(array: Array(repeating: "k" as NSString, count: 20))

@@ -9,12 +9,9 @@ import OrderedCollections
 /// empty string at the back-reference instead of looping (as `qs` does).
 internal enum CommaList {
   /// Whether `value` is a list that the comma format joins: a Swift array or an `NSArray`.
-  /// Check class-backed `NSArray` before `is [Any]` so Foundation instances avoid unnecessary
-  /// Swift array bridging on type tests (especially on Linux `corelibs-foundation`).
   @inline(__always)
   static func isList(_ value: Any) -> Bool {
-    if type(of: value) is AnyClass, value is NSArray { return true }
-    return value is [Any] || value is NSArray
+    value is [Any] || value is NSArray
   }
 
   /// In comma mode a dictionary occupies one slot. Its keys are not serialized as subfields.
@@ -25,6 +22,12 @@ internal enum CommaList {
 
   /// `value` with every `Date` serialized, also inside nested lists. A list without dates
   /// is returned unchanged (same type and identity), like `qs`'s `serializeJoinedDates`.
+  ///
+  /// Every value goes through the same casts, in the same order, as a plain post-order walk.
+  /// The one exception is `state`'s memo: a finished, unchanged built-in Foundation array is
+  /// not walked again while no user or bridged code can have run since it was recorded. A value
+  /// whose exact dynamic type is not a known inert one (``memoKinds``) clears the memo for
+  /// the rest of the pass before any of its casts run.
   static func serializingDates(
     _ value: Any,
     depth: Int,
@@ -33,60 +36,44 @@ internal enum CommaList {
     _ serialize: (Date) -> String
   ) throws -> Any {
     guard depth <= maxDepth else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
-    guard let unwrapped = unwrapOptional(value) else { return value }
-    if type(of: unwrapped) == Date.self, let date = unwrapped as? Date {
+    let kinds = memoKinds
+    let rootKind = kinds[ObjectIdentifier(type(of: value))]
+    if rootKind == nil {
       state?.invalidate()
-      return serialize(date)
-    }
-    if type(of: unwrapped) is AnyClass, unwrapped is NSDate {
-      state?.invalidate()
-      if let date = unwrapped as? Date {
-        return serialize(date)
-      }
+      if let date = value as? Date { return serialize(date) }
+      guard isList(value) else { return value }
+    } else if rootKind == .leaf {
       return value
     }
-    guard isList(unwrapped) else { return value }
 
     let ownsState = state == nil
     let localState = state ?? DatePrepState()
     defer { if ownsState { localState.invalidate() } }
+    if rootKind == nil { localState.invalidate() }
     let depthBudget = maxDepth - depth
 
-    // Check class-backed Foundation identity BEFORE materializing elements.
-    if !localState.cacheDisabled, type(of: unwrapped) is AnyClass,
-      let rootArray = unwrapped as? NSArray,
-      let cached = localState.clean[ObjectIdentifier(rootArray)]
-    {
-      if cached.maxSubtreeDepth > 0, cached.maxSubtreeDepth > depthBudget {
-        throw EncodeError.depthExceeded(maxDepth: maxDepth)
-      }
-      return value
-    }
-
-    var active = Set<ObjectIdentifier>()
     let rootFrame: DateFrame
-    if type(of: unwrapped) is AnyClass, let rootArray = unwrapped as? NSArray {
-      let trusted = !localState.cacheDisabled && isTrustedFoundationArray(rootArray)
-      if !localState.cacheDisabled && !trusted { localState.invalidate() }
+    if rootKind == .foundationArray {
+      let rootArray = value as! NSArray  // swiftlint:disable:this force_cast
       let rootID = ObjectIdentifier(rootArray)
-      active.insert(rootID)
+      if !localState.cacheDisabled, let cached = localState.clean[rootID] {
+        if cached.maxSubtreeDepth > depthBudget {
+          throw EncodeError.depthExceeded(maxDepth: maxDepth)
+        }
+        return value
+      }
       rootFrame = DateFrame(
         original: value,
         nsArray: rootArray,
         items: rootArray.map { $0 },
-        identity: rootID,
-        cacheable: trusted
+        identity: rootID
       )
     } else {
-      rootFrame = DateFrame(
-        original: value,
-        nsArray: nil,
-        items: unwrapped as? [Any] ?? [],
-        identity: nil,
-        cacheable: false
-      )
+      rootFrame = referenceFrame(for: value)
     }
 
+    var active = Set<ObjectIdentifier>()
+    if let id = rootFrame.identity { active.insert(id) }
     var stack = [rootFrame]
 
     while true {
@@ -95,9 +82,8 @@ internal enum CommaList {
         let done = stack.removeLast()
         if let id = done.identity { active.remove(id) }
         let result: Any = done.changed ? (done.mapped ?? []) : done.original
-        if !done.changed, done.cacheable, !localState.cacheDisabled,
-          let id = done.identity, let nsArray = done.nsArray,
-          done.work >= minCacheSubtreeWork
+        if !done.changed, !localState.cacheDisabled, let nsArray = done.nsArray,
+          let id = done.identity, done.work >= minCacheSubtreeWork
         {
           localState.clean[id] = CommaCleanEntry(
             container: nsArray,
@@ -114,7 +100,6 @@ internal enum CommaList {
         if done.changed {
           stack[parent].acceptChanged(result)
         } else {
-          if !done.cacheable { stack[parent].cacheable = false }
           stack[parent].acceptUnchanged(result)
         }
         continue
@@ -127,90 +112,90 @@ internal enum CommaList {
       let item = stack[top].items[itemIndex]
       stack[top].index = itemIndex + 1
 
-      guard let unwrappedItem = unwrapOptional(item) else {
+      let child: DateFrame
+      switch kinds[ObjectIdentifier(type(of: item))] {
+      case .leaf:
         stack[top].work += 1
-        stack[top].acceptUnchanged(item)
+        stack[top].acceptInertLeaf(item)
         continue
-      }
 
-      if isList(unwrappedItem) {
-        if type(of: unwrappedItem) is AnyClass, let childArray = unwrappedItem as? NSArray {
-          let childID = ObjectIdentifier(childArray)
-          if active.contains(childID) {
-            stack[top].work += 1
-            stack[top].acceptChanged("")
-            continue
+      case .foundationArray:
+        let childArray = item as! NSArray  // swiftlint:disable:this force_cast
+        let childID = ObjectIdentifier(childArray)
+        if !localState.cacheDisabled, let cached = localState.clean[childID] {
+          if cached.maxSubtreeDepth > depthBudget - stack.count {
+            throw EncodeError.depthExceeded(maxDepth: maxDepth)
           }
-          if !localState.cacheDisabled, let cached = localState.clean[childID] {
-            let remaining = depthBudget - stack.count
-            if cached.maxSubtreeDepth > 0, cached.maxSubtreeDepth > remaining {
-              throw EncodeError.depthExceeded(maxDepth: maxDepth)
-            }
-            let childTotal = 1 + cached.maxSubtreeDepth
-            if childTotal > stack[top].maxSubtreeDepth {
-              stack[top].maxSubtreeDepth = childTotal
-            }
-            stack[top].work += minCacheSubtreeWork
-            stack[top].acceptUnchanged(item)
-            continue
+          let childTotal = 1 + cached.maxSubtreeDepth
+          if childTotal > stack[top].maxSubtreeDepth {
+            stack[top].maxSubtreeDepth = childTotal
           }
-          let childTrusted = !localState.cacheDisabled && isTrustedFoundationArray(childArray)
-          if !childTrusted {
-            if !localState.cacheDisabled { localState.invalidate() }
-            stack[top].cacheable = false
-          }
-          active.insert(childID)
-          stack.append(
-            DateFrame(
-              original: item,
-              nsArray: childArray,
-              items: childArray.map { $0 },
-              identity: childID,
-              cacheable: childTrusted
-            )
-          )
+          stack[top].work += minCacheSubtreeWork
+          stack[top].acceptUnchanged(item)
           continue
         }
-
-        stack[top].cacheable = false
-        let childItems: [Any]
-        if let arr = unwrappedItem as? [Any] {
-          childItems = arr
-        } else if let nsArr = unwrappedItem as? NSArray {
-          if !localState.cacheDisabled { localState.invalidate() }
-          childItems = nsArr.map { $0 }
-        } else {
-          childItems = []
-        }
-        stack.append(
-          DateFrame(
-            original: item,
-            nsArray: nil,
-            items: childItems,
-            identity: nil,
-            cacheable: false
-          )
+        child = DateFrame(
+          original: item,
+          nsArray: childArray,
+          items: childArray.map { $0 },
+          identity: childID
         )
-        continue
+
+      case .swiftArray:
+        child = referenceFrame(for: item)
+
+      case nil:
+        // Unknown value: user or bridged code may run from here on, so stop trusting the memo
+        // before the reference casts below.
+        localState.invalidate()
+        guard isList(item) else {
+          stack[top].work += 1
+          let mapped = referenceLeaf(item, serialize)
+          if !(item is String), mapped is String {
+            stack[top].acceptChanged(mapped)
+          } else {
+            // Record the value now: recomputing it later would repeat observable casts.
+            stack[top].materialize()
+            stack[top].acceptUnchanged(mapped)
+          }
+          continue
+        }
+        child = referenceFrame(for: item)
       }
 
-      stack[top].work += 1
-      if type(of: unwrappedItem) == Date.self, let date = unwrappedItem as? Date {
-        if !localState.cacheDisabled { localState.invalidate() }
-        stack[top].acceptChanged(serialize(date))
-      } else if type(of: unwrappedItem) is AnyClass, unwrappedItem is NSDate {
-        if !localState.cacheDisabled { localState.invalidate() }
-        if let date = unwrappedItem as? Date {
-          stack[top].acceptChanged(serialize(date))
-        } else {
-          stack[top].cacheable = false
-          stack[top].acceptUnchanged(item)
+      // As in the reference walk, the child's elements are read before its cycle check.
+      if let id = child.identity {
+        if active.contains(id) {
+          stack[top].work += 1
+          stack[top].acceptChanged("")
+          continue
         }
-      } else {
-        if stack[top].cacheable && !isInertScalar(unwrappedItem) { stack[top].cacheable = false }
-        stack[top].acceptUnchanged(item)
+        active.insert(id)
       }
+      stack.append(child)
     }
+  }
+
+  /// The reference walk's leaf mapping, kept as one `Any`-returning expression so that every
+  /// compiler gives the rebuilt list the same element values as the reference (Swift 6.1 boxes
+  /// them as `Optional`, newer compilers do not).
+  @inline(__always)
+  static func referenceLeaf(_ item: Any, _ serialize: (Date) -> String) -> Any {
+    (item as? Date).map(serialize) ?? item
+  }
+
+  /// The reference walk's frame for a list: a class-backed `NSArray` is snapshotted and keyed
+  /// by identity, anything else is bridged to `[Any]`.
+  private static func referenceFrame(for list: Any) -> DateFrame {
+    if type(of: list) is AnyClass, let array = list as? NSArray {
+      return DateFrame(
+        original: list,
+        nsArray: nil,
+        items: array.map { $0 },
+        identity: ObjectIdentifier(array)
+      )
+    }
+    return DateFrame(original: list, nsArray: nil, items: list as? [Any] ?? [], identity: nil)
   }
 
   /// The joined text of a list: elements separated by `,`, nested lists joined the same way,
