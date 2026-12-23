@@ -250,24 +250,27 @@ struct DecodeNumericEntitiesTests {
     )
   }
 
-  @Test("a Foundation container that contains itself is cut before its text is read")
-  func cyclicContainerFromDecoder() throws {
-    let dictionary = NSMutableDictionary()
-    dictionary["k"] = "&#65;"
-    dictionary["self"] = dictionary
-    defer { dictionary.removeAllObjects() }
-    let text = try #require(try interpreted(dictionary) as? String)
-    #expect(text.contains(#""k": "#) && text.contains("A") && !text.contains("&#65;"))
-    #expect(text.contains("\"self\": \(NSNull())"))
+  // Foundation on Linux crashes when a list or dictionary that contains itself is read.
+  #if !os(Linux)
+    @Test("a Foundation container that contains itself is cut before its text is read")
+    func cyclicContainerFromDecoder() throws {
+      let dictionary = NSMutableDictionary()
+      dictionary["k"] = "&#65;"
+      dictionary["self"] = dictionary
+      defer { dictionary.removeAllObjects() }
+      let text = try #require(try interpreted(dictionary) as? String)
+      #expect(text.contains(#""k": "#) && text.contains("A") && !text.contains("&#65;"))
+      #expect(text.contains("\"self\": \(NSNull())"))
 
-    let array = NSMutableArray(array: ["&#66;"])
-    array.add(array)
-    array.add(NSArray(object: array))
-    defer { array.removeAllObjects() }
-    let result = try #require(try interpreted(array) as? [Any])
-    #expect(result.count == 3)
-    #expect(result[0] as? String == "B")
-    #expect(result[1] is NSNull)
-    #expect(result[2] as? String == "[\(NSNull())]")
-  }
+      let array = NSMutableArray(array: ["&#66;"])
+      array.add(array)
+      array.add(NSArray(object: array))
+      defer { array.removeAllObjects() }
+      let result = try #require(try interpreted(array) as? [Any])
+      #expect(result.count == 3)
+      #expect(result[0] as? String == "B")
+      #expect(result[1] is NSNull)
+      #expect(result[2] as? String == "[\(NSNull())]")
+    }
+  #endif
 }
