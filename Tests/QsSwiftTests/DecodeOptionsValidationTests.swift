@@ -46,10 +46,7 @@ struct DecodeOptionsValidationTests {
       DecodeError.decodeDotInKeysRequiresAllowDots.errorDescription
         == "decodeDotInKeys requires allowDots to be true."
     )
-    #if canImport(Darwin)
-      // corelibs-foundation does not consult LocalizedError when bridging to NSError.
-      #expect(error.localizedDescription == "decodeDotInKeys requires allowDots to be true.")
-    #endif
+    #expect(error.localizedDescription == "decodeDotInKeys requires allowDots to be true.")
     #expect((DecodeError.unsupportedCharset as NSError).code == 7)
     #expect((EncodeError.unsupportedCharset as NSError).code == 3)
   }

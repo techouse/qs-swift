@@ -23,19 +23,17 @@ extension DecodeError: LocalizedError, CustomNSError {
     }
   }
 
+  // Foundation on Linux does not ask `LocalizedError` for the text, so it is stored here as well.
   public var errorUserInfo: [String: Any] {
     switch self {
-    case .parameterLimitNotPositive:
-      return [:]
-    case .emptyDelimiter, .decodeDotInKeysRequiresAllowDots, .unsupportedCharset:
-      return [:]
+    case .parameterLimitNotPositive, .emptyDelimiter, .decodeDotInKeysRequiresAllowDots, .unsupportedCharset:
+      return [NSLocalizedDescriptionKey: description]
 
-    case .parameterLimitExceeded(let limit),
-      .listLimitExceeded(let limit):
-      return [Self.userInfoLimitKey: limit]
+    case .parameterLimitExceeded(let limit), .listLimitExceeded(let limit):
+      return [NSLocalizedDescriptionKey: description, Self.userInfoLimitKey: limit]
 
     case .depthExceeded(let maxDepth):
-      return [Self.userInfoMaxDepthKey: maxDepth]
+      return [NSLocalizedDescriptionKey: description, Self.userInfoMaxDepthKey: maxDepth]
     }
   }
 }

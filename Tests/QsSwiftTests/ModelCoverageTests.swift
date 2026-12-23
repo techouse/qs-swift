@@ -87,13 +87,13 @@ struct ModelCoverageTests {
       (
         .parameterLimitNotPositive,
         { error in
-          #expect(error.userInfo.isEmpty)
+          #expect(error.userInfo.count == 1)
         }
       ),
       (
         .emptyDelimiter,
         { error in
-          #expect(error.userInfo.isEmpty)
+          #expect(error.userInfo.count == 1)
         }
       ),
       (
@@ -114,12 +114,17 @@ struct ModelCoverageTests {
           #expect((error.userInfo[DecodeError.userInfoMaxDepthKey] as? Int) == 7)
         }
       ),
+      (.decodeDotInKeysRequiresAllowDots, { error in #expect(error.userInfo.count == 1) }),
+      (.unsupportedCharset, { error in #expect(error.userInfo.count == 1) }),
     ]
 
     for (error, validate) in cases {
       // Touch the bridging helpers to exercise their implementations.
       #expect(error.errorDescription?.isEmpty == false)
       let nsError = error as NSError
+      // Stored in userInfo, because Foundation on Linux does not ask LocalizedError for it.
+      #expect(nsError.userInfo[NSLocalizedDescriptionKey] as? String == error.description)
+      #expect(nsError.localizedDescription == error.description)
       validate(nsError)
     }
   }
