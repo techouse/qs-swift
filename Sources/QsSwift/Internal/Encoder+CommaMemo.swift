@@ -100,10 +100,11 @@ extension CommaList {
   ///
   /// Everything else counts as unknown and ends reuse for the rest of the pass, so later shared
   /// lists are walked each time they occur. That includes `Date`, `Data`, dictionaries, other
-  /// number and array types, and Foundation's other classes. It also includes the classes of
-  /// Objective-C number and array literals (`@1`, `@[ @"a" ]`), which no public API gives a
-  /// sample of: lists that hold such literals are walked each time. Methods replaced on a
-  /// built-in class itself are not detected.
+  /// number and array types, and Foundation's other classes. Long arrays can have such a class: on
+  /// macOS 27, a `copy` of a mutable array with more than 5 elements and an `NSArray(array:)` with
+  /// more than 256. It also includes the classes of Objective-C number and array literals (`@1`,
+  /// `@[ @"a" ]`), which no public API gives a sample of: lists that hold such literals are walked
+  /// each time. Methods replaced on a built-in class itself are not detected.
   private static let knownKinds: [ObjectIdentifier: KnownKind] = {
     var kinds: [ObjectIdentifier: KnownKind] = [
       ObjectIdentifier([Any].self): .swiftArray,
