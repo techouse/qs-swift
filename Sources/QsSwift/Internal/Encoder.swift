@@ -108,7 +108,8 @@ internal enum Encoder {
 
     @inline(__always)
     func bracketSegment(for encodedKey: String) -> String {
-      if lastBracketKey == encodedKey {
+      // By bytes: `==` also accepts a canonically equivalent key, which is spelled differently.
+      if let lastBracketKey, lastBracketKey.utf8.elementsEqual(encodedKey.utf8) {
         return lastBracketSegment
       }
       let segment = "[\(encodedKey)]"
@@ -119,7 +120,7 @@ internal enum Encoder {
 
     @inline(__always)
     func dotSegment(for encodedKey: String) -> String {
-      if lastDotKey == encodedKey {
+      if let lastDotKey, lastDotKey.utf8.elementsEqual(encodedKey.utf8) {
         return lastDotSegment
       }
       let segment = ".\(encodedKey)"
@@ -397,7 +398,7 @@ internal enum Encoder {
         }
         let encodedKey: String = {
           if config.allowDots && config.encodeDotInKeys {
-            return rawKey.replacingOccurrences(of: ".", with: "%2E")
+            return rawKey.replacingLiteral(".", with: "%2E")
           }
           return rawKey
         }()

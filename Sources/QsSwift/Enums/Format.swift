@@ -33,7 +33,7 @@ public enum Format: CustomStringConvertible, Sendable {
       return Formatter { $0 }
     case .rfc1738, .whatwg:
       // Replace %20 with +
-      return Formatter { $0.replacingOccurrences(of: "%20", with: "+") }
+      return Formatter { $0.replacingLiteral("%20", with: "+") }
     }
   }
 

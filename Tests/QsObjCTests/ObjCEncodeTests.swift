@@ -65,6 +65,18 @@
       #expect(encode(nested) { $0.listFormat = .comma } as String == "a=%EF%BF%BD%28,x")
     }
 
+    @Test("a dot or %20 next to a combining mark is found")
+    func encode_combiningMarks() throws {
+      let nested: NSDictionary = ["x": ["a.\u{301}b": 1] as NSDictionary]
+      #expect(encode(nested) { $0.encodeDotInKeys = true } as String == "x.a%252E%CC%81b=1")
+      let spaces: NSDictionary = ["a%20\u{301}": "b"]
+      let encoded = encode(spaces) {
+        $0.encodeValuesOnly = true
+        $0.format = .rfc1738
+      }
+      #expect(encoded as String == "a+\u{301}=b")
+    }
+
     // MARK: - Top-level list / array
 
     @Test("objc-encode: top-level list encodes with indices")

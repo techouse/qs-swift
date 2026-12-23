@@ -204,8 +204,7 @@ extension Qs {
         }
 
         let prefix =
-          options.encodeDotInKeys && key.contains(".")
-          ? key.replacingOccurrences(of: ".", with: "%2E") : key
+          options.encodeDotInKeys ? key.replacingLiteral(".", with: "%2E") : key
 
         // Delegate to the lower-level encoder for nested traversal & formatting.
         let encoded = try QsSwift.Encoder.encode(
