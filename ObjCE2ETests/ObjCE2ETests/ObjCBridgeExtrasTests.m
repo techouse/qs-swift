@@ -714,7 +714,7 @@ static NSUInteger QsStageELengthCalls;
   XCTAssertTrue([encoded hasSuffix:@"=x"]);
 }
 
-#pragma mark - 23) Decode: plain and [] spellings keep arrival order (upstream 0ca5fa89)
+#pragma mark - 23) Decode: plain and [] spellings keep arrival order (upstream 0ca5fa89, after 6.17.2)
 
 - (void)test_decode_plain_and_bracket_spellings_keep_arrival_order {
   NSError* err = nil;
@@ -736,9 +736,11 @@ static NSUInteger QsStageELengthCalls;
 
 - (void)test_comma_memo_custom_string_bridge_mutating_sibling_is_observed {
   NSMutableArray* sibling = [NSMutableArray array];
-  for (NSUInteger i = 0; i < 20; i++) [sibling addObject:@"x"];
+  for (NSUInteger i = 0; i < 20; i++)
+    [sibling addObject:@"x"];
   NSMutableArray* other = [NSMutableArray array];
-  for (NSUInteger i = 0; i < 20; i++) [other addObject:@"x"];
+  for (NSUInteger i = 0; i < 20; i++)
+    [other addObject:@"x"];
   QsStageETarget = sibling;
   QsStageELengthCalls = 0;
   [other addObject:[QsStageELengthHookString new]];
@@ -757,7 +759,8 @@ static NSUInteger QsStageELengthCalls;
   // which is walked each time.
   id node = [NSArray arrayWithObjects:@"x", @"caf\u00e9", @YES, nil];
   // Walked anew at each occurrence, this takes about 2^24 steps (far more than ten seconds).
-  for (NSUInteger i = 0; i < 24; i++) node = @[ node, node ];
+  for (NSUInteger i = 0; i < 24; i++)
+    node = @[ node, node ];
   NSDate* start = [NSDate date];
   NSString* trace = [QsStageECommaProbe encodeTrace:@[ node, node ] sibling:[NSMutableArray array]];
   XCTAssertEqualObjects(trace, @"a=A,A | A,A | calls=0");
