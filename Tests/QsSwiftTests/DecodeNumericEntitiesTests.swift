@@ -250,6 +250,12 @@ struct DecodeNumericEntitiesTests {
     )
   }
 
+  @Test("a list from a custom decoder for one comma element is interpreted in its own text")
+  func listForCommaElementFromDecoder() throws {
+    let options = iso.copy(decoder: { str, _, kind in kind == .value && str == "b" ? ["x", "&#65;"] : str })
+    #expect(deepEqual(try Qs.decode("k=a,b", options: options), ["k": ["a", #"["x", "A"]"#]]))
+  }
+
   // Foundation on Linux crashes when a list or dictionary that contains itself is read.
   #if !os(Linux)
     @Test("a Foundation container that contains itself is cut before its text is read")

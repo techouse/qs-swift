@@ -26,6 +26,11 @@ struct DecodeMalformedEscapeTests {
     )
   }
 
+  @Test("%5B right after a % is a bracket")
+  func percentBeforeBracket() throws {
+    #expect(deepEqual(try Qs.decode("a%%5Bb%5D=1"), ["a%": ["b": "1"]]))
+  }
+
   @Test("+ is a space next to a malformed escape")
   func plus() throws {
     #expect(deepEqual(try Qs.decode("a+b%zz=c+%ff"), ["a b%zz": "c %ff"]))

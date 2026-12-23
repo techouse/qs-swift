@@ -115,6 +115,12 @@ struct DecodeCombiningMarkTests {
     #expect(deepEqual(try decode("\r\n"), ["a": ["b": "1"], "c": "2"]))
   }
 
+  @Test("the hex case of a dot escape before a mark does not split a key")
+  func dotEscapeHexCase() throws {
+    let options = DecodeOptions(decodeDotInKeys: true, duplicates: .last)
+    #expect(deepEqual(try Qs.decode("a%252e\(mark)b=x&a%252E\(mark)b=y", options: options), ["a.\(mark)b": "y"]))
+  }
+
   @Test("a mark after a comma does not hide the comma")
   func commas() throws {
     let comma = DecodeOptions(comma: true)
