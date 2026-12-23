@@ -2,7 +2,7 @@
 
 [![SwiftPM version](https://img.shields.io/github/v/release/techouse/qs-swift?logo=swift&label=SwiftPM)](https://github.com/techouse/qs-swift/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-QsObjC-blue)](https://techouse.github.io/qs-swift/qsobjc/documentation/qsobjc/)
-[![License](https://img.shields.io/github/license/techouse/qs-swift)](LICENSE)
+[![License](https://img.shields.io/github/license/techouse/qs-swift)](../../LICENSE)
 [![Test](https://github.com/techouse/qs-swift/actions/workflows/test.yml/badge.svg)](https://github.com/techouse/qs-swift/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/techouse/qs-swift/graph/badge.svg?token=hk2eROAKOo)](https://codecov.io/gh/techouse/qs-swift)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/7ebd5d6b9de243d79f05fa995f2a2299)](https://app.codacy.com/gh/techouse/qs-swift/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
@@ -206,7 +206,8 @@ d.throwOnLimitExceeded = NO;            // if YES, parameter/list violations thr
 
 // Custom scalar decoder (runs before interpretation)
 d.valueDecoderBlock = ^id(NSString * token, NSNumber * charset) {
-  return token; // return the decoded token as an object, or nil to keep the default
+  return token; // return the decoded token as an object; nil does not keep the default
+                // (a nil value becomes NSNull, a nil key drops the pair)
 };
 // Prefer the KEY/VALUE‑aware variant when you need context:
 d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
