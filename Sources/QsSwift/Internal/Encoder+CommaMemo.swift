@@ -1,136 +1,152 @@
 import Foundation
 
-/// Strong-referenced cache entry for a clean built-in Foundation array.
-internal struct CommaCleanEntry {
-  let container: NSArray
-  let maxSubtreeDepth: Int
-}
-
 extension CommaList {
-  /// Minimum traversed work before caching a clean Foundation array identity.
-  static let minCacheSubtreeWork = 16
+  /// Lists already found free of dates during one COMMA preparation, so a shared list is walked
+  /// once.
+  ///
+  /// It is only used until user code may run: a callback, or an override called by a cast or by
+  /// reading a list. From then on any list may change, so reuse stops for the rest of the pass.
+  internal struct DateMemo {
+    /// The work (see `Frame.work`) below which walking a list again is cheap enough.
+    static let minWork = 16
 
-  /// How the COMMA date preparation may treat a value of a known exact dynamic type.
-  internal enum MemoKind {
-    /// A scalar whose reference casts (`as? Date`, `is String`, `isList`) run no user code.
+    /// The recorded lists, kept alive, with their heights (see `Frame.height`).
+    private var recorded: [ObjectIdentifier: (list: Any, height: Int)] = [:]
+    private var isOn = true
+
+    mutating func turnOff() {
+      isOn = false
+      recorded = [:]
+    }
+
+    mutating func record(_ list: Any, _ id: ObjectIdentifier, _ work: Int, _ height: Int) {
+      if isOn, work >= Self.minWork { recorded[id] = (list, height) }
+    }
+
+    /// The height of a recorded built-in array. If `nil`, the array has to be read, so this also
+    /// checks whether that would run user code.
+    mutating func heightBeforeReading(_ array: NSArray) -> Int? {
+      guard isOn else { return nil }
+      if let known = recorded[ObjectIdentifier(array)] { return known.height }
+      if !CommaList.hasOnlyKnownElements(array) { turnOff() }
+      return nil
+    }
+  }
+
+  internal enum KnownKind {
+    /// A scalar whose casts run no user code.
     case leaf
-    /// A native Swift `[Any]` or `[String]`: walked as in the reference, never memoised.
+    /// A Swift `[Any]` or `[String]`. It has no identity, so it is not recorded.
     case swiftArray
-    /// A built-in Foundation array class (never a subclass): its identity may be memoised.
+    /// A built-in `NSArray` or `NSMutableArray` class. Its elements may still be custom objects.
     case foundationArray
   }
 
-  /// Exact dynamic types, keyed by metatype identity, that run no user code under the reference
-  /// walk's casts. Foundation entries are the runtime classes of sampled built-in instances, so
-  /// custom subclasses, Swift bridge wrappers such as `__SwiftDeferredNSArray`, `Optional`
-  /// boxes and every other type stay unknown. No cast is used to classify a value.
-  static let memoKinds: [ObjectIdentifier: MemoKind] = {
-    var kinds: [ObjectIdentifier: MemoKind] = [:]
-    func add(_ type: Any.Type, _ kind: MemoKind) {
-      let id = ObjectIdentifier(type)
-      if kinds[id] == nil { kinds[id] = kind }
+  /// The kind of `value` if its exact type is a known built-in one. Runs no user code.
+  static func knownKind(of value: Any) -> KnownKind? {
+    let type = exactType(of: value)
+    #if canImport(ObjectiveC)
+      // A Swift string can wrap a custom `NSString`, which the casts would message.
+      if type == String.self, let string = value as? String {
+        return knownKinds[ObjectIdentifier(exactType(of: string as NSString))]
+      }
+    #endif
+    return knownKinds[ObjectIdentifier(type)]
+  }
+
+  /// Whether all elements of a built-in array have a known kind. They must not be converted to
+  /// `Any` for this, because that sends `-class` to each of them.
+  static func hasOnlyKnownElements(_ array: NSArray) -> Bool {
+    #if canImport(ObjectiveC)
+      for index in 0..<CFArrayGetCount(array) {
+        guard let pointer = CFArrayGetValueAtIndex(array, index) else { return false }
+        let element = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+        guard let type = object_getClass(element), knownKinds[ObjectIdentifier(type)] != nil else {
+          return false
+        }
+      }
+      return true
+    #else
+      return false
+    #endif
+  }
+
+  #if canImport(ObjectiveC)
+    /// The exact type of `value`. `type(of:)` is no use here: it asks an Objective-C object for
+    /// its `-class`, which can be overridden. The type stored with an `Any` tells objects from
+    /// Swift values, and `object_getClass` reads an object's real class.
+    private static func exactType(of value: Any) -> Any.Type {
+      func stored<T>(_ value: T) -> Any.Type {
+        guard T.self is AnyClass else { return T.self }
+        return object_getClass(unsafeBitCast(value, to: AnyObject.self)) ?? T.self
+      }
+      return _openExistential(value, do: stored)
     }
-    for type in [String.self, Int.self, Double.self, Bool.self] as [Any.Type] { add(type, .leaf) }
-    add([Any].self, .swiftArray)
-    add([String].self, .swiftArray)
-    let longText = String(repeating: "x", count: 64)
-    let leaves: [Any] = [
-      NSString(string: "a"), NSString(string: longText), NSString(string: "\u{e9}\u{1F600}"),
-      NSMutableString(string: "a"),
-      String("a") as NSString, longText as NSString, "\u{e9}\u{1F600}" as NSString,
+  #else
+    private static func exactType(of value: Any) -> Any.Type { type(of: value) }
+  #endif
+
+  /// The known types. Foundation classes are private, so they are taken from sample objects.
+  ///
+  /// Everything else counts as unknown and ends reuse for the rest of the pass, so later shared
+  /// lists are walked each time they occur. That includes `Date`, `Data`, dictionaries, other
+  /// number and array types, and Foundation's other classes. Methods replaced on a built-in class
+  /// itself are not detected.
+  private static let knownKinds: [ObjectIdentifier: KnownKind] = {
+    var kinds: [ObjectIdentifier: KnownKind] = [
+      ObjectIdentifier(Int.self): .leaf,
+      ObjectIdentifier(Double.self): .leaf,
+      ObjectIdentifier(Bool.self): .leaf,
+      ObjectIdentifier([Any].self): .swiftArray,
+      ObjectIdentifier([String].self): .swiftArray,
+    ]
+    var leaves: [Any] = [
+      NSMutableString(string: "a"), NSNull(),
       NSNumber(value: 1), NSNumber(value: Int64.max), NSNumber(value: 1.5), NSNumber(value: true),
       1 as NSNumber, Int64.max as NSNumber, 1.5 as NSNumber, true as NSNumber,
-      NSNull(),
     ]
-    for leaf in leaves { add(type(of: leaf), .leaf) }
-    let s1 = NSString(string: "a")
-    let s2 = NSString(string: "b")
-    let arrays: [Any] = [
-      NSArray(), NSArray(object: s1), NSArray(array: [s1, s2]),
-      NSMutableArray(), NSMutableArray(array: [s1, s2]),
+    // Short, long and constant strings, with and without non-ASCII characters.
+    let strings = [
+      "a", "\u{e9}\u{1F600}", String(repeating: "x", count: 64), "a constant, longer than 15 bytes",
+      "a constant that is not ASCII: \u{e9}",
     ]
-    for array in arrays { add(type(of: array), .foundationArray) }
+    for string in strings { leaves += [NSString(string: string), string as NSString] }
+    for leaf in leaves { kinds[ObjectIdentifier(exactType(of: leaf))] = .leaf }
+    #if canImport(ObjectiveC)
+      let text = NSString(string: "a")
+      let arrays: [Any] = [
+        NSArray(), NSArray(object: text), NSArray(array: [text, text]),
+        NSMutableArray(), NSMutableArray(array: [text, text]),
+      ]
+      for array in arrays { kinds[ObjectIdentifier(exactType(of: array))] = .foundationArray }
+
+      // Objective-C literals (`@"a"`, `@1`, `@1.5`, `@[ @1 ]`). Only the compiler can make these,
+      // so the classes are looked up by name, where the system has them.
+      let literals: [(String, KnownKind)] = [
+        ("__NSCFConstantString", .leaf), ("NSConstantIntegerNumber", .leaf),
+        ("NSConstantFloatNumber", .leaf), ("NSConstantDoubleNumber", .leaf),
+        ("NSConstantArray", .foundationArray),
+      ]
+      for (name, kind) in literals {
+        if let literal = objc_lookUpClass(name), isSystemClass(literal) {
+          kinds[ObjectIdentifier(literal)] = kind
+        }
+      }
+    #else
+      // An `NSArray` is not trusted here: reading it converts custom elements, which runs their
+      // code and hides their type.
+      kinds[ObjectIdentifier(String.self)] = .leaf
+    #endif
     return kinds
   }()
 
-  /// Per-pass identity cache of finished, acyclic, unchanged built-in Foundation arrays together
-  /// with their maximum non-empty subtree depth. Once any unknown value is met the cache is
-  /// cleared and stays off for the rest of the pass.
-  internal final class DatePrepState {
-    var clean: [ObjectIdentifier: CommaCleanEntry] = [:]
-    var cacheDisabled = false
-
-    func invalidate() {
-      cacheDisabled = true
-      if !clean.isEmpty { clean.removeAll(keepingCapacity: false) }
-    }
-  }
-
-  /// Frame state for iterative `CommaList.serializingDates` traversal.
-  internal struct DateFrame {
-    let original: Any
-    /// The array itself when it is a built-in Foundation array that may be memoised.
-    let nsArray: NSArray?
-    let items: [Any]
-    let identity: ObjectIdentifier?
-    var index = 0
-    var acceptedCount = 0
-    var mapped: [Any]?
-    var changed = false
-    var work = 1
-    var maxSubtreeDepth: Int
-
-    init(original: Any, nsArray: NSArray?, items: [Any], identity: ObjectIdentifier?) {
-      self.original = original
-      self.nsArray = nsArray
-      self.items = items
-      self.identity = identity
-      self.maxSubtreeDepth = items.isEmpty ? 0 : 1
-    }
-
-    /// Starts the rebuilt list from the elements accepted so far. Every one of them is either
-    /// a list, whose reference value is itself, or an inert leaf, whose reference value is
-    /// recomputed here without running user code: an unknown leaf materializes on acceptance.
-    mutating func materialize() {
-      guard mapped == nil else { return }
-      var out: [Any] = []
-      out.reserveCapacity(items.count)
-      let kinds = CommaList.memoKinds
-      for item in items[..<acceptedCount] {
-        if kinds[ObjectIdentifier(type(of: item))] == .leaf {
-          out.append(CommaList.referenceLeaf(item) { _ in "" })
-        } else {
-          out.append(item)
-        }
+  #if canImport(ObjectiveC)
+    /// Whether `type` comes from the libraries that define `NSArray` and `NSNumber`.
+    private static func isSystemClass(_ type: AnyClass) -> Bool {
+      guard let image = class_getImageName(type) else { return false }
+      return [NSArray.self, NSNumber.self].contains { (known: AnyClass) in
+        class_getImageName(known).map { strcmp($0, image) == 0 } ?? false
       }
-      mapped = out
     }
-
-    mutating func acceptInertLeaf(_ item: Any) {
-      if mapped != nil { mapped?.append(CommaList.referenceLeaf(item) { _ in "" }) }
-      acceptedCount += 1
-    }
-
-    mutating func acceptUnchanged(_ item: Any) {
-      mapped?.append(item)
-      acceptedCount += 1
-    }
-
-    mutating func acceptChanged(_ item: Any) {
-      materialize()
-      mapped?.append(item)
-      changed = true
-      acceptedCount += 1
-    }
-  }
-
-  /// Whether `value` is safe to share a `DatePrepState` across its top-level elements.
-  @inline(__always)
-  static func isTrustedTopLevelSequence(_ value: Any?) -> Bool {
-    guard let value else { return false }
-    if type(of: value) is AnyClass {
-      return memoKinds[ObjectIdentifier(type(of: value))] == .foundationArray
-    }
-    return value is [Any]
-  }
+  #endif
 }

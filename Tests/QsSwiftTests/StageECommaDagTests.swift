@@ -49,7 +49,7 @@ struct StageECommaDagTests {
     }
   }
 
-  final class CountingNSArray: NSArray, @unchecked Sendable {
+  final class CountingNSArray: NSArray {
     private var storage: [Any] = []
     private let lock = NSLock()
     private var _reads = 0
@@ -76,7 +76,7 @@ struct StageECommaDagTests {
     }
   }
 
-  final class MutatingNSArray: NSArray, @unchecked Sendable {
+  final class MutatingNSArray: NSArray {
     private var storage: [Any] = []
     private var onRead: (@Sendable () -> Void)?
     private let lock = NSLock()
@@ -105,8 +105,8 @@ struct StageECommaDagTests {
   }
 
   private static func isSameObject(_ value: Any?, _ expected: AnyObject) -> Bool {
-    guard let value, type(of: value) is AnyClass, let obj = value as? AnyObject else { return false }
-    return obj === expected
+    guard let value, type(of: value) is AnyClass else { return false }
+    return (value as AnyObject) === expected
   }
 
   private static func makeMutableDag(depth: Int, leaf: Any = "x" as NSString) -> NSMutableArray {

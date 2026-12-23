@@ -752,4 +752,14 @@ static NSUInteger QsStageELengthCalls;
   XCTAssertTrue(QsStageELengthCalls > 0);
 }
 
+- (void)test_comma_memo_objc_literals_are_reused {
+  id node = @[ @"x", @"caf\u00e9", @1, @1.5, @2.5f, @YES, @[ @"y", @1 ], @[] ];
+  // Walked anew at each occurrence, this takes about 2^24 steps (far more than ten seconds).
+  for (NSUInteger i = 0; i < 24; i++) node = @[ node, node ];
+  NSDate* start = [NSDate date];
+  NSString* trace = [QsStageECommaProbe encodeTrace:@[ node, node ] sibling:[NSMutableArray array]];
+  XCTAssertEqualObjects(trace, @"a=A,A | A,A | calls=0");
+  XCTAssertLessThan(-start.timeIntervalSinceNow, 5.0);
+}
+
 @end

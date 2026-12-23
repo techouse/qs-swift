@@ -23,179 +23,94 @@ internal enum CommaList {
   /// `value` with every `Date` serialized, also inside nested lists. A list without dates
   /// is returned unchanged (same type and identity), like `qs`'s `serializeJoinedDates`.
   ///
-  /// Every value goes through the same casts, in the same order, as a plain post-order walk.
-  /// The one exception is `state`'s memo: a finished, unchanged built-in Foundation array is
-  /// not walked again while no user or bridged code can have run since it was recorded. A value
-  /// whose exact dynamic type is not a known inert one (``memoKinds``) clears the memo for
-  /// the rest of the pass before any of its casts run.
+  /// Custom Foundation classes can observe the casts and reads made here, so their number and
+  /// order are fixed. They are skipped only for types known to run no user code.
   static func serializingDates(
     _ value: Any,
     depth: Int,
     maxDepth: Int,
-    state: DatePrepState? = nil,
+    memo: inout DateMemo,
     _ serialize: (Date) -> String
   ) throws -> Any {
     guard depth <= maxDepth else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
-    let kinds = memoKinds
-    let rootKind = kinds[ObjectIdentifier(type(of: value))]
+    let budget = maxDepth - depth
+    let rootKind = knownKind(of: value)
+    if rootKind == .leaf { return value }
     if rootKind == nil {
-      state?.invalidate()
+      memo.turnOff()
       if let date = value as? Date { return serialize(date) }
       guard isList(value) else { return value }
-    } else if rootKind == .leaf {
+    }
+    if rootKind == .foundationArray, let array = value as? NSArray,
+      let height = memo.heightBeforeReading(array)
+    {
+      guard height <= budget else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
       return value
     }
 
-    let ownsState = state == nil
-    let localState = state ?? DatePrepState()
-    defer { if ownsState { localState.invalidate() } }
-    if rootKind == nil { localState.invalidate() }
-    let depthBudget = maxDepth - depth
-
-    let rootFrame: DateFrame
-    if rootKind == .foundationArray {
-      let rootArray = value as! NSArray  // swiftlint:disable:this force_cast
-      let rootID = ObjectIdentifier(rootArray)
-      if !localState.cacheDisabled, let cached = localState.clean[rootID] {
-        if cached.maxSubtreeDepth > depthBudget {
-          throw EncodeError.depthExceeded(maxDepth: maxDepth)
-        }
-        return value
-      }
-      rootFrame = DateFrame(
-        original: value,
-        nsArray: rootArray,
-        items: rootArray.map { $0 },
-        identity: rootID
-      )
-    } else {
-      rootFrame = referenceFrame(for: value)
-    }
-
+    var stack = [frame(for: value)]
+    stack[0].isRecordable = rootKind == .foundationArray
     var active = Set<ObjectIdentifier>()
-    if let id = rootFrame.identity { active.insert(id) }
-    var stack = [rootFrame]
+    if let id = stack[0].identity { active.insert(id) }
 
     while true {
       let top = stack.count - 1
       if stack[top].index == stack[top].items.count {
         let done = stack.removeLast()
-        if let id = done.identity { active.remove(id) }
-        let result: Any = done.changed ? (done.mapped ?? []) : done.original
-        if !done.changed, !localState.cacheDisabled, let nsArray = done.nsArray,
-          let id = done.identity, done.work >= minCacheSubtreeWork
-        {
-          localState.clean[id] = CommaCleanEntry(
-            container: nsArray,
-            maxSubtreeDepth: done.maxSubtreeDepth
-          )
+        if let id = done.identity {
+          active.remove(id)
+          if done.isRecordable, !done.changed { memo.record(done.original, id, done.work, done.height) }
         }
+        let result: Any = done.changed ? done.mapped : done.original
         if stack.isEmpty { return result }
-        let parent = stack.count - 1
-        let childTotal = 1 + done.maxSubtreeDepth
-        if childTotal > stack[parent].maxSubtreeDepth {
-          stack[parent].maxSubtreeDepth = childTotal
-        }
-        stack[parent].work += done.work
-        if done.changed {
-          stack[parent].acceptChanged(result)
-        } else {
-          stack[parent].acceptUnchanged(result)
-        }
+        stack[top - 1].accept(result, changed: done.changed)
+        stack[top - 1].include(work: done.work, height: done.height)
         continue
       }
 
-      guard stack.count <= depthBudget else {
-        throw EncodeError.depthExceeded(maxDepth: maxDepth)
-      }
-      let itemIndex = stack[top].index
-      let item = stack[top].items[itemIndex]
-      stack[top].index = itemIndex + 1
+      guard stack.count <= budget else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
+      let item = stack[top].items[stack[top].index]
+      stack[top].index += 1
 
-      let child: DateFrame
-      switch kinds[ObjectIdentifier(type(of: item))] {
-      case .leaf:
-        stack[top].work += 1
-        stack[top].acceptInertLeaf(item)
+      let kind = knownKind(of: item)
+      if kind == .leaf {
+        stack[top].acceptKnownLeaf(item)
         continue
-
-      case .foundationArray:
-        let childArray = item as! NSArray  // swiftlint:disable:this force_cast
-        let childID = ObjectIdentifier(childArray)
-        if !localState.cacheDisabled, let cached = localState.clean[childID] {
-          if cached.maxSubtreeDepth > depthBudget - stack.count {
-            throw EncodeError.depthExceeded(maxDepth: maxDepth)
-          }
-          let childTotal = 1 + cached.maxSubtreeDepth
-          if childTotal > stack[top].maxSubtreeDepth {
-            stack[top].maxSubtreeDepth = childTotal
-          }
-          stack[top].work += minCacheSubtreeWork
-          stack[top].acceptUnchanged(item)
-          continue
-        }
-        child = DateFrame(
-          original: item,
-          nsArray: childArray,
-          items: childArray.map { $0 },
-          identity: childID
-        )
-
-      case .swiftArray:
-        child = referenceFrame(for: item)
-
-      case nil:
-        // Unknown value: user or bridged code may run from here on, so stop trusting the memo
-        // before the reference casts below.
-        localState.invalidate()
+      }
+      if kind == nil {
+        memo.turnOff()
         guard isList(item) else {
-          stack[top].work += 1
-          let mapped = referenceLeaf(item, serialize)
-          if !(item is String), mapped is String {
-            stack[top].acceptChanged(mapped)
-          } else {
-            // Record the value now: recomputing it later would repeat observable casts.
-            stack[top].materialize()
-            stack[top].acceptUnchanged(mapped)
-          }
+          let mapped = dateMapped(item, serialize)
+          // Always kept, because making it again would repeat the casts.
+          stack[top].accept(mapped, changed: !(item is String) && mapped is String, keep: true)
           continue
         }
-        child = referenceFrame(for: item)
+      }
+      if kind == .foundationArray, let array = item as? NSArray,
+        !active.contains(ObjectIdentifier(array)), let height = memo.heightBeforeReading(array)
+      {
+        guard height <= budget - stack.count else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
+        stack[top].accept(item, changed: false)
+        stack[top].include(work: DateMemo.minWork, height: height)
+        continue
       }
 
-      // As in the reference walk, the child's elements are read before its cycle check.
-      if let id = child.identity {
-        if active.contains(id) {
-          stack[top].work += 1
-          stack[top].acceptChanged("")
-          continue
-        }
-        active.insert(id)
+      // A list that contains itself is read once more before it is cut off. Its custom class, or
+      // its custom elements, can observe that.
+      var child = frame(for: item)
+      child.isRecordable = kind == .foundationArray
+      if let id = child.identity, !active.insert(id).inserted {
+        stack[top].accept("", changed: true)
+        continue
       }
       stack.append(child)
     }
   }
 
-  /// The reference walk's leaf mapping, kept as one `Any`-returning expression so that every
-  /// compiler gives the rebuilt list the same element values as the reference (Swift 6.1 boxes
-  /// them as `Optional`, newer compilers do not).
-  @inline(__always)
-  static func referenceLeaf(_ item: Any, _ serialize: (Date) -> String) -> Any {
+  /// A non-list element with a date serialized. Known leaves go through this too, because
+  /// Swift 6.1 boxes the result as an `Optional`, which a custom encoder can see.
+  private static func dateMapped(_ item: Any, _ serialize: (Date) -> String) -> Any {
     (item as? Date).map(serialize) ?? item
-  }
-
-  /// The reference walk's frame for a list: a class-backed `NSArray` is snapshotted and keyed
-  /// by identity, anything else is bridged to `[Any]`.
-  private static func referenceFrame(for list: Any) -> DateFrame {
-    if type(of: list) is AnyClass, let array = list as? NSArray {
-      return DateFrame(
-        original: list,
-        nsArray: nil,
-        items: array.map { $0 },
-        identity: ObjectIdentifier(array)
-      )
-    }
-    return DateFrame(original: list, nsArray: nil, items: list as? [Any] ?? [], identity: nil)
   }
 
   /// The joined text of a list: elements separated by `,`, nested lists joined the same way,
@@ -221,6 +136,38 @@ internal enum CommaList {
     var index = 0
     var mapped: [Any] = []
     var changed = false
+
+    // Used by the date pass only. There, `mapped` stays empty while the items are unchanged.
+
+    /// Whether this is a built-in Foundation array, which the memo may record.
+    var isRecordable = false
+    /// Lists entered plus elements read.
+    var work = 1
+    /// Non-empty lists on the longest path into this one, itself included.
+    var height = 0
+
+    mutating func include(work: Int, height: Int) {
+      self.work += work
+      self.height = max(self.height, 1 + height)
+    }
+
+    mutating func acceptKnownLeaf(_ item: Any) {
+      if !mapped.isEmpty { mapped.append(CommaList.dateMapped(item) { _ in "" }) }
+      include(work: 1, height: 0)
+    }
+
+    /// Takes the value for the item just read. `keep` stores it even if it is unchanged.
+    mutating func accept(_ value: Any, changed: Bool, keep: Bool = false) {
+      if changed { self.changed = true }
+      if mapped.isEmpty {
+        guard changed || keep else { return }
+        mapped.reserveCapacity(items.count)
+        for item in items[..<(index - 1)] {
+          mapped.append(CommaList.knownKind(of: item) == .leaf ? CommaList.dateMapped(item) { _ in "" } : item)
+        }
+      }
+      mapped.append(value)
+    }
   }
 
   /// Post-order map over nested lists without recursion.
