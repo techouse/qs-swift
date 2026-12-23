@@ -49,7 +49,6 @@ internal enum CommaList {
     }
 
     var stack = [frame(for: value)]
-    stack[0].isRecordable = rootKind == .foundationArray
     var active = Set<ObjectIdentifier>()
     if let id = stack[0].identity { active.insert(id) }
 
@@ -59,7 +58,8 @@ internal enum CommaList {
         let done = stack.removeLast()
         if let id = done.identity {
           active.remove(id)
-          if done.isRecordable, !done.changed { memo.record(done.original, id, done.work, done.height) }
+          // This is a built-in array, or the memo is off: a custom list has turned it off.
+          if !done.changed { memo.record(done.original, id, done.work, done.height) }
         }
         let result: Any = done.changed ? done.mapped : done.original
         if stack.isEmpty { return result }
@@ -97,8 +97,7 @@ internal enum CommaList {
 
       // A list that contains itself is read once more before it is cut off. Its custom class, or
       // its custom elements, can observe that.
-      var child = frame(for: item)
-      child.isRecordable = kind == .foundationArray
+      let child = frame(for: item)
       if let id = child.identity, !active.insert(id).inserted {
         stack[top].accept("", changed: true)
         continue
@@ -139,8 +138,6 @@ internal enum CommaList {
 
     // Used by the date pass only. There, `mapped` stays empty while the items are unchanged.
 
-    /// Whether this is a built-in Foundation array, which the memo may record.
-    var isRecordable = false
     /// Lists entered plus elements read.
     var work = 1
     /// Non-empty lists on the longest path into this one, itself included.

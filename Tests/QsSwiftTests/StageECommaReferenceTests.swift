@@ -168,6 +168,17 @@ struct StageECommaReferenceTests {
     }
   }
 
+  @Test("a list reused as a whole is checked against the depth of that call")
+  func recordedDepthOfWholeList() throws {
+    let list = NSMutableArray(object: Self.strings())
+    var memo = CommaList.DateMemo()
+    _ = try CommaList.serializingDates(list, depth: 1, maxDepth: 4, memo: &memo) { _ in "" }
+    _ = try CommaList.serializingDates(list, depth: 2, maxDepth: 4, memo: &memo) { _ in "" }
+    #expect(throws: EncodeError.depthExceeded(maxDepth: 4)) {
+      try CommaList.serializingDates(list, depth: 3, maxDepth: 4, memo: &memo) { _ in "" }
+    }
+  }
+
   #if canImport(ObjectiveC)
     // MARK: - Changed lists
 
