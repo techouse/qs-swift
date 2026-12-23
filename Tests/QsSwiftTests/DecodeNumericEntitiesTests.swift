@@ -215,4 +215,59 @@ struct DecodeNumericEntitiesTests {
     #expect(Utils.interpretNumericEntities("&#;&#x;&#65") == "&#;&#x;&#65")
     #expect(Utils.interpretNumericEntities("&#0;") == "\u{0}")
   }
+
+  // MARK: - containers from a custom decoder
+
+  /// Decodes `a=1` with a decoder that returns `value` for the value.
+  private func interpreted(_ value: Any?) throws -> Any? {
+    nonisolated(unsafe) let value = value
+    let options = DecodeOptions(
+      decoder: { str, _, kind in kind == .key ? str : value },
+      charset: .isoLatin1,
+      interpretNumericEntities: true
+    )
+    return try Qs.decode("a=1", options: options)["a"]
+  }
+
+  @Test("a dictionary from a custom decoder is interpreted in its own text")
+  func dictionaryFromDecoder() throws {
+    #expect(try interpreted(["k": "&#65;"]) as? String == #"["k": "A"]"#)
+    #expect(try interpreted([1: "A"]) as? String == #"[1: "A"]"#)
+    #expect(try interpreted([String: Any]()) as? String == "[:]")
+    let foundation: NSDictionary = ["k": "A"]
+    #expect(try interpreted(foundation) as? String == String(describing: foundation))
+  }
+
+  @Test("containers inside a list from a custom decoder are interpreted in their own text")
+  func containersInListFromDecoder() throws {
+    let list: [Any] = ["&#65;", "", 0, ["k": "&#66;"], ["x", "&#67;"], NSNull()]
+    let result = try #require(try interpreted(list) as? [Any])
+    #expect(deepEqual(result, ["A", "", 0, #"["k": "B"]"#, #"["x", "C"]"#, NSNull()] as [Any]))
+
+    let commaOptions = iso.copy(decoder: { str, _, kind in kind == .key ? str : ["k": str ?? ""] })
+    #expect(
+      deepEqual(try Qs.decode("a=x,y", options: commaOptions), ["a": [#"["k": "x"]"#, #"["k": "y"]"#]])
+    )
+  }
+
+  @Test("a Foundation container that contains itself is cut before its text is read")
+  func cyclicContainerFromDecoder() throws {
+    let dictionary = NSMutableDictionary()
+    dictionary["k"] = "&#65;"
+    dictionary["self"] = dictionary
+    defer { dictionary.removeAllObjects() }
+    let text = try #require(try interpreted(dictionary) as? String)
+    #expect(text.contains(#""k": "#) && text.contains("A") && !text.contains("&#65;"))
+    #expect(text.contains("\"self\": \(NSNull())"))
+
+    let array = NSMutableArray(array: ["&#66;"])
+    array.add(array)
+    array.add(NSArray(object: array))
+    defer { array.removeAllObjects() }
+    let result = try #require(try interpreted(array) as? [Any])
+    #expect(result.count == 3)
+    #expect(result[0] as? String == "B")
+    #expect(result[1] is NSNull)
+    #expect(result[2] as? String == "[\(NSNull())]")
+  }
 }

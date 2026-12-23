@@ -12,6 +12,41 @@ import Foundation
 /// back-reference, which becomes `NSNull`, so the decoded result is always a finite tree.
 internal enum DecodeInput {
   static func value(from raw: Any?) -> Any {
+    var cutCycle = false
+    return value(from: raw, cutCycle: &cutCycle)
+  }
+
+  /// `value(from:)` for a decoder result whose numeric entities are interpreted next, in its text
+  /// (qs calls `String(value)`). A container becomes the text of the caller's own container, since
+  /// a `DecodeMap` or `DecodeList` would only give its type name. A list stays a list, and its
+  /// elements become text one by one, unless it is itself an element of a comma list.
+  static func textValue(from raw: Any?, isListElement: Bool) -> Any {
+    var cutCycle = false
+    let converted = value(from: raw, cutCycle: &cutCycle)
+
+    // The description of a container that contains itself never ends, so describe the cut copy.
+    func text(_ container: Any, original: Any?) -> String {
+      guard !cutCycle, let original else {
+        return String(describing: DecodeFinalizer.uncompacted(container))
+      }
+      return String(describing: original)
+    }
+
+    guard DecodeValue.isContainer(converted) else { return converted }
+    let original = Utils.eraseOptionalLike(raw)
+    guard !isListElement, let list = converted as? DecodeList, let original else {
+      return text(converted, original: original)
+    }
+    _ = Utils.withExactArrayElements(original) { _, visit in
+      visit { index, child in
+        guard let element = list[Int64(index)], DecodeValue.isContainer(element) else { return }
+        list.set(text(element, original: child), at: Int64(index))
+      }
+    }
+    return list
+  }
+
+  private static func value(from raw: Any?, cutCycle: inout Bool) -> Any {
     guard let erased = Utils.eraseOptionalLike(raw) else { return NSNull() }
     if erased is DecodeList || erased is DecodeMap { return erased }
 
@@ -19,7 +54,7 @@ internal enum DecodeInput {
     var pending: [Task] = []
     var active: Set<ObjectIdentifier> = []
 
-    if let container = makeContainer(erased, active: active, pending: &pending) {
+    if let container = makeContainer(erased, active: active, pending: &pending, cutCycle: &cutCycle) {
       root = container
     }
 
@@ -33,7 +68,7 @@ internal enum DecodeInput {
           pending.append(.exit(id))
         }
         for (key, child) in entries {
-          map.set(convert(child, active: active, pending: &pending), for: key)
+          map.set(convert(child, active: active, pending: &pending, cutCycle: &cutCycle), for: key)
         }
       case .fillList(let list, let elements, let id):
         if let id {
@@ -41,7 +76,7 @@ internal enum DecodeInput {
           pending.append(.exit(id))
         }
         for child in elements {
-          list.append(convert(child, active: active, pending: &pending))
+          list.append(convert(child, active: active, pending: &pending, cutCycle: &cutCycle))
         }
       }
     }
@@ -56,10 +91,15 @@ internal enum DecodeInput {
   }
 
   @inline(__always)
-  private static func convert(_ raw: Any?, active: Set<ObjectIdentifier>, pending: inout [Task]) -> Any {
+  private static func convert(
+    _ raw: Any?,
+    active: Set<ObjectIdentifier>,
+    pending: inout [Task],
+    cutCycle: inout Bool
+  ) -> Any {
     guard let value = Utils.eraseOptionalLike(raw) else { return NSNull() }
     if value is DecodeList || value is DecodeMap { return value }
-    return makeContainer(value, active: active, pending: &pending) ?? value
+    return makeContainer(value, active: active, pending: &pending, cutCycle: &cutCycle) ?? value
   }
 
   /// Creates an empty container for a dictionary- or array-like `value` and schedules it to be
@@ -67,10 +107,12 @@ internal enum DecodeInput {
   private static func makeContainer(
     _ value: Any,
     active: Set<ObjectIdentifier>,
-    pending: inout [Task]
+    pending: inout [Task],
+    cutCycle: inout Bool
   ) -> Any? {
     let id = foundationContainerID(value)
     if let id, active.contains(id) {
+      cutCycle = true
       return NSNull()
     }
 

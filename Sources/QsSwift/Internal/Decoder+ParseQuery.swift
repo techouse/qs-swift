@@ -142,7 +142,9 @@ extension QsSwift.Decoder {
         )
 
         if let parts = parsed as? [String] {
-          value = DecodeList(parts.lazy.map { decodeValueToken($0, options: options, charset: charset) })
+          value = DecodeList(
+            parts.lazy.map { decodeValueToken($0, options: options, charset: charset, isListElement: true) }
+          )
         } else {
           value = decodeValueToken(rhs, options: options, charset: charset)
         }
@@ -225,10 +227,14 @@ extension QsSwift.Decoder {
   private static func decodeValueToken(
     _ token: String,
     options: DecodeOptions,
-    charset: String.Encoding
+    charset: String.Encoding,
+    isListElement: Bool = false
   ) -> Any {
     if let custom = options._decoder {
-      return DecodeInput.value(from: custom(token, charset, .value))
+      let raw = custom(token, charset, .value)
+      return options.interpretNumericEntities && charset == .isoLatin1
+        ? DecodeInput.textValue(from: raw, isListElement: isListElement)
+        : DecodeInput.value(from: raw)
     }
     return Utils.decode(token, charset: charset) ?? token
   }
