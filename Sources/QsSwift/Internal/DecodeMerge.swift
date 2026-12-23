@@ -245,6 +245,8 @@ internal enum DecodeMerge {
 
     if let other = second as? DecodeMap, other.isOverflow {
       // An oversized group appended to an existing value is flattened after it (qs 6.17.2).
+      // As in `qs`, a strict limit is not checked here. `Qs.decode` does not reach this with a strict
+      // limit: a strict decode builds no overflow map, and a caller's value has no overflow mark.
       let head = DecodeList()
       if let list = first as? DecodeList {
         try head.tryAppendSpreading(list, limit: options.listLimit)
