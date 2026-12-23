@@ -49,10 +49,11 @@ extension QsSwift.Utils {
   }
 
   /// `decode` for the default decoder. Text with a malformed escape stays as it is, except that
-  /// `%5B` and `%5D` become brackets, which qs replaces in the whole query before it decodes.
+  /// `+` becomes a space, and `%5B` and `%5D` become brackets. qs replaces these before it decodes.
   static func decodeOrKeep(_ str: String, charset: String.Encoding) -> String {
     if let decoded = decode(str, charset: charset) { return decoded }
-    return str.replacingLiteral("%5B", with: "[").replacingLiteral("%5b", with: "[")
+    return str.replacingLiteral("+", with: " ")
+      .replacingLiteral("%5B", with: "[").replacingLiteral("%5b", with: "[")
       .replacingLiteral("%5D", with: "]").replacingLiteral("%5d", with: "]")
   }
 

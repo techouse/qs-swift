@@ -26,6 +26,12 @@ struct DecodeMalformedEscapeTests {
     )
   }
 
+  @Test("+ is a space next to a malformed escape")
+  func plus() throws {
+    #expect(deepEqual(try Qs.decode("a+b%zz=c+%ff"), ["a b%zz": "c %ff"]))
+    #expect(deepEqual(try Qs.decode("a[b+%zz]=+,%zz+", options: .init(comma: true)), ["a": ["b %zz": [" ", "%zz "]]]))
+  }
+
   @Test("other escapes stay next to a malformed one")
   func otherEscapes() throws {
     #expect(deepEqual(try Qs.decode("a%41%zz=%42%zz%255B"), ["a%41%zz": "%42%zz%255B"]))
