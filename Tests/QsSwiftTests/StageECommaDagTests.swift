@@ -8,6 +8,15 @@ import Foundation
   #error("The swift-testing package is required to build tests on Swift 5.x")
 #endif
 
+/// `autoreleasepool` on Apple platforms, a plain call elsewhere.
+private func autoreleasepoolIfAvailable(_ body: () -> Void) {
+  #if canImport(ObjectiveC)
+    autoreleasepool(invoking: body)
+  #else
+    body()
+  #endif
+}
+
 /// Regression and invariant tests for Stage E SWIFT-M13 (Foundation shared-sublist COMMA
 /// preprocessing with cross-runtime Darwin + Linux contract preservation).
 struct StageECommaDagTests {
@@ -289,6 +298,61 @@ struct StageECommaDagTests {
     )
     #expect(throws: EncodeError.depthExceeded(maxDepth: 3)) {
       try Qs.encode(["a": [sDeep, d1, sDeep] as [Any]], options: deepOptions)
+    }
+  }
+
+  private final class WeakArray: @unchecked Sendable {
+    weak var array: NSMutableArray?
+  }
+
+  @Test("a list that the date serializer removes from its parent is released during the callback")
+  func removedListIsReleasedDuringCallback() throws {
+    let removed = WeakArray()
+    let released = CounterBox()
+    let parent = NSMutableArray()
+    autoreleasepoolIfAvailable {
+      let child = NSMutableArray(array: Array(repeating: "k" as NSString, count: 300))
+      parent.add(child)
+      removed.array = child
+    }
+    let box = MutableArrayBox(parent)
+    let options = comma.copy(dateSerializer: { _ in
+      released.append(removed.array != nil)
+      autoreleasepoolIfAvailable { box.array.removeAllObjects() }
+      released.append(removed.array == nil)
+      return "T"
+    })
+    // `parent` was searched, and could be remembered, before the date is met.
+    let out = try Qs.encode(["a": [parent, Date(timeIntervalSince1970: 0)] as [Any]], options: options)
+    #expect(out == "a=,T")
+    #expect(released.values.map { $0 as? Bool } == [true, true])
+  }
+
+  @Test("an edit of the list being searched does not change what is written for it")
+  func editAfterReplacedDate() throws {
+    let edits: [(String, @Sendable (NSMutableArray) -> Void)] = [
+      ("replace the tail", { $0.replaceObject(at: 2, with: "new") }),
+      ("append a string", { $0.add("more") }),
+      ("remove the last item", { $0.removeLastObject() }),
+      ("append a date", { $0.add(Date(timeIntervalSince1970: 3)) }),
+      ("insert at the head", { $0.insert("head", at: 0) }),
+    ]
+    for (name, edit) in edits {
+      let list = NSMutableArray(array: [Date(timeIntervalSince1970: 1), Date(timeIntervalSince1970: 2), "tail"])
+      let box = MutableArrayBox(list)
+      let counter = CounterBox()
+      let options = comma.copy(
+        dateSerializer: { _ in
+          let call = counter.increment()
+          // The first date was already replaced by its text.
+          if call == 2 { edit(box.array) }
+          return "T\(call)"
+        },
+        encode: false
+      )
+      let out = try Qs.encode(["a": ["p", list] as [Any]], options: options)
+      #expect(out == "a=p,T1,T2,tail", "\(name)")
+      #expect(counter.count == 2, "\(name)")
     }
   }
 
