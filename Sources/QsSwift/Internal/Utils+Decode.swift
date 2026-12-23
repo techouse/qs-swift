@@ -22,23 +22,26 @@ extension QsSwift.Utils {
 
     if charset == .isoLatin1 {
       if !hasPercent { return strWithoutPlus }
-      let regex = isoPercentByteRegex
-      let range = NSRange(strWithoutPlus.startIndex..., in: strWithoutPlus)
-
-      let result = NSMutableString(string: strWithoutPlus)
-      let matches = regex.matches(in: strWithoutPlus, options: [], range: range)
-
-      // Process matches in reverse order to avoid index shifting
-      for match in matches.reversed() {
-        let matchRange = match.range
-        if let swiftRange = Range(matchRange, in: strWithoutPlus) {
-          let matchedString = String(strWithoutPlus[swiftRange])
-          let unescaped = _unescape(matchedString)
-          result.replaceCharacters(in: matchRange, with: unescaped)
+      // Bytes again. On Linux, `Range(_:in:)` finds no range for an escape next to a mark.
+      let nibble = makeNibbleTable()
+      let bytes = Array(strWithoutPlus.utf8)
+      var decoded: [UInt8] = []
+      decoded.reserveCapacity(bytes.count)
+      var index = 0
+      while index < bytes.count {
+        if bytes[index] == 0x25, index + 2 < bytes.count {
+          let high = nibble[Int(bytes[index + 1])]
+          let low = nibble[Int(bytes[index + 2])]
+          if high >= 0, low >= 0 {
+            decoded.append(contentsOf: String(UnicodeScalar(UInt8(high << 4 | low))).utf8)
+            index += 3
+            continue
+          }
         }
+        decoded.append(bytes[index])
+        index += 1
       }
-
-      return String(result)
+      return String.text(decoded)
     }
 
     if !hasPercent { return strWithoutPlus }
@@ -177,17 +180,4 @@ extension QsSwift.Utils {
     for ch in 97...102 { tbl[ch] = Int16(ch - 87) }  // 'a'..'f'
     return tbl
   }
-
-  /// Precompiled regex for ISO-8859-1 percent bytes (%XX), case-insensitive.
-  /// Cached once to avoid re-compiling on every decode call.
-  private static let isoPercentByteRegex: NSRegularExpression = {
-    do {
-      return try NSRegularExpression(
-        pattern: #"%[0-9a-f]{2}"#,
-        options: .caseInsensitive
-      )
-    } catch {
-      preconditionFailure("Invalid isoPercentByteRegex: \(error)")
-    }
-  }()
 }
