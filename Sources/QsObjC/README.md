@@ -215,7 +215,8 @@ d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
   return token;
 };
 
-// Legacy two‑argument is still available (deprecated):
+// Legacy two‑argument is still available (deprecated). It is applied to keys only;
+// values are decoded by the default decoder. Use decoderBlock or valueDecoderBlock for both.
 // d.legacyDecoderBlock = ^id(NSString * token, NSNumber * charset) { /* ... */ };
 
 // Alternate delimiters

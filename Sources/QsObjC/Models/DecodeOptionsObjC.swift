@@ -49,6 +49,8 @@
     /// Back‑compat: legacy two‑argument decoder, mirroring Swift `LegacyDecoder` (deprecated).
     /// Prefer `decoderBlock` (the KEY/VALUE‑aware 3‑argument variant).
     /// Returning `nil` produces an absent value; the core will not fall back.
+    /// `Qs.decode` applies it to keys only; values are decoded by the default decoder.
+    /// Use `decoderBlock` or `valueDecoderBlock` to decode values too.
     public typealias LegacyDecoderBlock = (NSString?, NSNumber?) -> Any?
     public var legacyDecoderBlock: LegacyDecoderBlock?
 

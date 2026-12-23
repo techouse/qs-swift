@@ -19,7 +19,11 @@ public typealias ScalarDecoder =
 /// `decoder` and `legacyDecoder` are supplied in `DecodeOptions`, the
 /// `decoder` wins. This alias remains only for interop with older callers
 /// and other ports.
-@available(*, deprecated, message: "Use ScalarDecoder; adapt as { v, c, _ in legacy(v, c) }")
+///
+/// `Qs.decode` applies `legacyDecoder` to keys only; values are decoded by the
+/// default decoder. Adapting it as `{ v, c, _ in legacy(v, c) }` also applies it
+/// to values.
+@available(*, deprecated, message: "Keys only in Qs.decode. Use ScalarDecoder; adapt as { v, c, _ in legacy(v, c) }")
 public typealias LegacyDecoder = @Sendable (_ value: String?, _ charset: String.Encoding?) -> Any?
 
 // Legacy note: some ports exposed a ValueDecoder(value, charset) shape.
@@ -254,6 +258,7 @@ public struct DecodeOptions: @unchecked Sendable {
 
   /// Convenience back‑compat entry point (treat as VALUE decoding).
   /// Prefer `decodeValue(_:charset:)` in new code. Custom decoders still receive `kind = .value`.
+  /// Without a `decoder` this method calls `legacyDecoder`, which `Qs.decode` does not do for values.
   @available(
     *,
     deprecated,
@@ -270,6 +275,9 @@ public struct DecodeOptions: @unchecked Sendable {
   /// 1) If `decoder` is set, it is called first and its return (including `nil`) is honored.
   /// 2) Else if `legacyDecoder` is set, it is used.
   /// 3) Else the library default `defaultDecode` runs (keys and values decode identically).
+  ///
+  /// `Qs.decode` uses this method for keys only. For a value it calls `decoder` or the default
+  /// decoder directly, so it never calls `legacyDecoder` for a value.
   @inlinable
   internal func decode(
     _ value: String?,
@@ -302,6 +310,7 @@ public struct DecodeOptions: @unchecked Sendable {
   }
 
   /// Decode a value token (scalar). Custom decoders receive `kind = .value`.
+  /// Without a `decoder` this method calls `legacyDecoder`, which `Qs.decode` does not do for values.
   @inlinable
   public func decodeValue(_ value: String?, charset: String.Encoding? = nil) -> Any? {
     decode(value, charset ?? self.charset, .value)
