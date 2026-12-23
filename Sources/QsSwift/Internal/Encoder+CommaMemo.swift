@@ -77,7 +77,8 @@ extension CommaList {
     /// Swift values, and `object_getClass` reads an object's real class.
     private static func exactType(of value: Any) -> Any.Type {
       func stored<T>(_ value: T) -> Any.Type {
-        guard T.self is AnyClass else { return T.self }
+        // `NSArray as? [Any]` stores its elements as `AnyObject`.
+        guard T.self is AnyClass || T.self == AnyObject.self else { return T.self }
         return object_getClass(unsafeBitCast(value, to: AnyObject.self)) ?? T.self
       }
       return _openExistential(value, do: stored)

@@ -358,11 +358,14 @@ struct StageECommaReferenceTests {
       ]
       for leaf in leaves {
         try #require(CommaList.knownKind(of: leaf) == .leaf, "\(type(of: leaf)): \(leaf)")
+        let converted = try #require(NSArray(object: leaf) as Any as? [Any])
+        try #require(CommaList.knownKind(of: converted[0]) == .leaf, "\(type(of: leaf)): \(leaf)")
         // Without reuse this would take 2^40 steps.
         var node = NSMutableArray(object: leaf)
         for _ in 0..<40 { node = NSMutableArray(array: [node, node]) }
         let options = EncodeOptions(encoder: { _, _, _ in "." }, listFormat: .comma, encodeValuesOnly: true)
         #expect(try Qs.encode(["a": [node, node]], options: options) == "a=.,.")
+        #expect(try Qs.encode(["a": NSMutableArray(array: [node, "y", node])], options: options) == "a=.,.,.")
       }
     }
   #else
