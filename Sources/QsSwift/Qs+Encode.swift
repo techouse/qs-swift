@@ -172,6 +172,7 @@ extension Qs {
         {
           let text = CommaList.joined(list) { item in
             guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }
+            if let data = item as? Data { return Utils.text(of: data, charset: charset ?? options.charset) }
             return JsNumber.describe(item)
           }
           return options.getEncoder(text, charset: charset, format: format)

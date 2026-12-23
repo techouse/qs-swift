@@ -28,7 +28,7 @@ extension QsSwift.Utils {
 
     let str: String
     switch value {
-    case let data as Data: str = String(data: data, encoding: charset) ?? ""
+    case let data as Data: str = text(of: data, charset: charset)
     case let stringValue as String: str = stringValue
     default: str = JsNumber.describe(value ?? "")
     }
@@ -69,6 +69,14 @@ extension QsSwift.Utils {
     }
 
     return format.formatter.apply(out)
+  }
+
+  /// The text of `data`. Like Node's `Buffer.toString()`, malformed UTF-8 becomes U+FFFD and a
+  /// leading byte order mark is kept; `String(data:encoding:)` returns `nil` or drops the mark.
+  static func text(of data: Data, charset: String.Encoding) -> String {
+    guard charset == .utf8 else { return String(data: data, encoding: charset) ?? "" }
+    // swiftlint:disable:next optional_data_string_conversion
+    return String(decoding: data, as: UTF8.self)
   }
 
   @inline(__always)

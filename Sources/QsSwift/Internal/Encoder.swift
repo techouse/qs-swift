@@ -834,7 +834,7 @@ extension QsSwift.Encoder {
     if isOptional(any), unwrapOptional(any) == nil { return "" }
     let materialized = unwrapOptional(any) ?? any
     if let data = materialized as? Data {
-      return describeData(data, charset: charset)
+      return Utils.text(of: data, charset: charset)
     }
     return JsNumber.describe(materialized)
   }
@@ -866,22 +866,9 @@ extension QsSwift.Encoder {
     let materialized = unwrapOptional(any) ?? any
     if materialized is NSNull { return "" }
     if let data = materialized as? Data {
-      return describeData(data, charset: charset)
+      return Utils.text(of: data, charset: charset)
     }
     return JsNumber.describe(materialized)
-  }
-
-  @inline(__always)
-  private static func describeData(_ data: Data, charset: String.Encoding) -> String {
-    if let decoded = String(bytes: data, encoding: charset) {
-      return decoded
-    }
-    if charset == .utf8 {
-      // Preserve permissive UTF-8 fallback by replacing invalid byte sequences.
-      // swiftlint:disable:next optional_data_string_conversion
-      return String(decoding: data, as: UTF8.self)
-    }
-    return String(describing: data)
   }
 
   @inline(__always)
