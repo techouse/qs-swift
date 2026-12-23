@@ -155,10 +155,11 @@ struct StageECommaReferenceTests {
     return expected
   }
 
-  /// Encodes a list whose nodes hold the same child twice, 20 and then 40 levels deep. Without
-  /// reuse, 20 levels already take seconds, so this fails there and never starts on 40.
+  /// Encodes a list whose nodes hold the same child twice, 20 and then 200 levels deep. Without
+  /// reuse, 20 levels already take seconds, so this fails there and never starts on 200. A count
+  /// of steps that doubles at each level overflows after 62, which ends the test process.
   static func requireReuse(leaf: Any, _ list: (NSMutableArray) -> Any) throws {
-    for depth in [20, 40] {
+    for depth in [20, 200] {
       var node = NSMutableArray(object: leaf)
       for _ in 0..<depth { node = NSMutableArray(array: [node, node]) }
       let options = EncodeOptions(encoder: { _, _, _ in "." }, listFormat: .comma, encodeValuesOnly: true)
