@@ -273,6 +273,62 @@ struct DecodeMergeLimitTests {
     #expect(shifted.generatedIndices == [maxSafe + 1, maxSafe + 2])
   }
 
+  /// An overflow map that holds `values`, whose indices past 2^53 - 1 were generated.
+  private func overflowMap(_ values: [(Int64, String)], explicit: [(String, String)] = []) -> DecodeMap {
+    let map = DecodeMap()
+    for (index, value) in values {
+      map.set(value, at: index)
+      map.recordGeneratedIndex(index)
+    }
+    for (key, value) in explicit { map.set(value, for: key) }
+    map.overflowMaxIndex = values.map(\.0).max()
+    return map
+  }
+
+  @Test("Decision D9: an appended explicit key moves the generated slot that has its name")
+  func decisionD9AppendedExplicitKeyMovesGeneratedSlot() throws {
+    let maxSafe = DecodeKeys.maximumSafeArrayIndex
+    let options = DecodeOptions(listLimit: 1)
+    let target = overflowMap([(maxSafe, "x"), (maxSafe + 1, "y")])
+    let source = overflowMap([(0, "z")], explicit: [(String(maxSafe + 1), "kept")])
+
+    let result = try #require(try DecodeMerge.combine(target, source, options: options) as? DecodeMap)
+    #expect(result[String(maxSafe)] as? String == "x")
+    #expect(result[String(maxSafe + 1)] as? String == "kept")
+    #expect(result[String(maxSafe + 2)] as? String == "y")
+    #expect(result[String(maxSafe + 3)] as? String == "z")
+    #expect(result.count == 4)
+    #expect(result.generatedIndices == [maxSafe + 2, maxSafe + 3])
+    #expect(result.overflowMaxIndex == maxSafe + 3)
+
+    // The next value goes after the last one, and a scalar in front leaves the explicit key alone.
+    let appended = try #require(try DecodeMerge.combine(result, "end", options: options) as? DecodeMap)
+    #expect(appended[String(maxSafe + 4)] as? String == "end")
+    #expect(appended[String(maxSafe + 1)] as? String == "kept")
+  }
+
+  @Test("Decision D9: several appended explicit keys move generated slots past each other")
+  func decisionD9AppendedExplicitKeysReserveTheirNames() throws {
+    let maxSafe = DecodeKeys.maximumSafeArrayIndex
+    let explicit = [4, 2, 1].map { (String(maxSafe + $0), "kept\($0)") }
+    for keys in [explicit, explicit.reversed()] {
+      let target = overflowMap([(maxSafe, "x"), (maxSafe + 1, "y1"), (maxSafe + 2, "y2")])
+      let source = DecodeMap()
+      for (key, value) in keys { source.set(value, for: key) }
+      source.overflowMaxIndex = 0
+      let result = try #require(
+        try DecodeMerge.combine(target, source, options: .init(listLimit: 1)) as? DecodeMap
+      )
+      for (key, value) in explicit { #expect(result[key] as? String == value) }
+      // maxSafe + 4 is taken by an explicit key, so the moved slots go to 3 and 5, in order.
+      #expect(result[String(maxSafe + 3)] as? String == "y1")
+      #expect(result[String(maxSafe + 5)] as? String == "y2")
+      #expect(result.count == 6)
+      #expect(result.generatedIndices == [maxSafe + 3, maxSafe + 5])
+      #expect(result.overflowMaxIndex == maxSafe + 5)
+    }
+  }
+
   @Test("Decision D9: checked arithmetic reports listLimitExceeded instead of overflowing Int64.max")
   func decisionD9CheckedIntMaxOverflow() throws {
     let options = DecodeOptions(listLimit: 5)

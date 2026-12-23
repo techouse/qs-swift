@@ -3,7 +3,8 @@ import Foundation
 extension DecodeMerge {
   /// `qs`'s `appendOverflow`: the values of an overflow map appended at `offset`, the way
   /// `concat` spreads a list. Uses checked arithmetic, generated-index provenance, and
-  /// collision avoidance for explicit non-canonical keys (Decision D9).
+  /// collision avoidance for explicit non-canonical keys (Decision D9): an explicit key keeps its
+  /// name, and a value that `target` holds there at a generated index moves to a free one.
   static func appendOverflow(
     _ source: DecodeMap,
     to target: DecodeMap,
@@ -12,6 +13,7 @@ extension DecodeMerge {
   ) throws -> DecodeMap {
     var indexed: [(Int64, Any)] = []
     indexed.reserveCapacity(source.count)
+    var displaced: [(Int64, Any)] = []
     for key in source.orderedKeys {
       // swiftlint:disable:next force_unwrapping
       let value = source[key]!
@@ -19,12 +21,19 @@ extension DecodeMerge {
         indexed.append((index, value))
       } else if !target.has(key) {
         target.set(value, for: key)
+      } else if let index = target.parseGeneratedIndex(key) {
+        // swiftlint:disable:next force_unwrapping
+        displaced.append((index, target[key]!))
+        target.generatedIndices?.remove(index)
+        target.set(value, for: key)
       }
     }
+    displaced.sort { $0.0 < $1.0 }
     indexed.sort { $0.0 < $1.0 }
 
     var lastAssignedDest: Int64?
-    for (index, value) in indexed {
+    // The displaced values came first, so they go before the appended ones, from `offset` on.
+    for (index, value) in displaced.map({ (0, $0.1) }) + indexed {
       let (rawDest, rawOverflow) = offset.addingReportingOverflow(index)
       if rawOverflow { throw limitError(options) }
       var dest = rawDest
