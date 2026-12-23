@@ -222,7 +222,7 @@ extension QsSwift.Decoder {
   }
 
   /// Decodes one value token with the custom decoder (a `nil` result is `null`) or the
-  /// default decoder (which keeps the raw token when percent-decoding fails).
+  /// default decoder (see `Utils.decodeOrKeep`).
   @inline(__always)
   private static func decodeValueToken(
     _ token: String,
@@ -236,7 +236,7 @@ extension QsSwift.Decoder {
         ? DecodeInput.textValue(from: raw, isListElement: isListElement)
         : DecodeInput.value(from: raw)
     }
-    return Utils.decode(token, charset: charset) ?? token
+    return Utils.decodeOrKeep(token, charset: charset)
   }
 
   /// Numeric entities interpreted in `String(value)` (qs stringifies non-string decoder results).
@@ -258,8 +258,10 @@ extension QsSwift.Decoder {
     options: DecodeOptions,
     charset: String.Encoding
   ) -> String? {
-    let decoded = options.decodeKey(raw, charset: charset)
-    return (options._decoder == nil && !options.hasLegacyDecoder) ? (decoded ?? raw) : decoded
+    guard options._decoder == nil, !options.hasLegacyDecoder else {
+      return options.decodeKey(raw, charset: charset)
+    }
+    return Utils.decodeOrKeep(raw, charset: charset)
   }
 
   /// Attempts a fast, allocation-light decode path for *flat* query strings.
@@ -625,7 +627,7 @@ extension QsSwift.Decoder {
     // swiftlint:disable:next optional_data_string_conversion
     let raw = String(decoding: bytes[range], as: UTF8.self)
     if !needsDecode { return raw }
-    return Utils.decode(raw, charset: charset) ?? raw
+    return Utils.decodeOrKeep(raw, charset: charset)
   }
 
   @inline(__always)
