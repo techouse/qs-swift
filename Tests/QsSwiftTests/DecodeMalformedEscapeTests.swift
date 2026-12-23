@@ -36,6 +36,8 @@ struct DecodeMalformedEscapeTests {
   func otherEscapes() throws {
     #expect(deepEqual(try Qs.decode("a%41%zz=%42%zz%255B"), ["a%41%zz": "%42%zz%255B"]))
     // In ISO-8859-1 each escape is decoded on its own.
-    #expect(deepEqual(try Qs.decode("a%5Bb%zz%5D=%41%zz", options: .init(charset: .isoLatin1)), ["a": ["b%zz": "A%zz"]]))
+    #expect(
+      deepEqual(try Qs.decode("a%5Bb%zz%5D=%41%zz", options: .init(charset: .isoLatin1)), ["a": ["b%zz": "A%zz"]])
+    )
   }
 }
