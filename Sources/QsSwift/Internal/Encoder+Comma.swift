@@ -80,7 +80,9 @@ internal enum CommaList {
       }
       if kind == nil { memo.turnOff() }
       let array = kind == .foundationArray ? item as? NSArray : nil
-      if let array, let height = memo.heightBeforeReading(array) {
+      if let array, !active.contains(ObjectIdentifier(array)),
+        let height = memo.heightBeforeReading(array)
+      {
         guard height <= budget - stack.count else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
         stack[top].accept(item, changed: false)
         stack[top].include(work: 1, height: height)
