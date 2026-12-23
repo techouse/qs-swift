@@ -19,6 +19,9 @@ public typealias ValueEncoder =
 
 /// A closure that turns a `Date` into a string. If `nil`, the library uses an
 /// ISO-8601 formatter (with fractional seconds iff present).
+///
+/// Neither a date serializer nor a custom encoder should change the value being encoded: a change to
+/// an `NSMutableArray` or `NSMutableDictionary` may or may not show in the output.
 public typealias DateSerializer = @Sendable (_ date: Date) -> String
 
 /// A comparator used to sort parameter keys deterministically. Return `<0` when

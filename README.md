@@ -152,6 +152,9 @@ try Qs.decode("a=b;c=d", options: .init(delimiter: delim))
 // ["a": "b", "c": "d"]
 ```
 
+A `StringDelimiter` that contains `%5B` or `%5D` splits the query where that text occurs; Node `qs` never finds it,
+because it turns these escapes into brackets first.
+
 ### Dot notation & “decode dots in keys”
 
 ```swift
@@ -183,6 +186,9 @@ try Qs.decode("foo=bar&foo=baz", options: .init(duplicates: .first))
 try Qs.decode("foo=bar&foo=baz", options: .init(duplicates: .last))
 // ["foo": "baz"]
 ```
+
+Keys that are canonically equivalent in Unicode (`é` as one or as two code points) are the same key, because Swift
+dictionaries compare them so; Node `qs` keeps both.
 
 ### Object/scalar conflicts (`strictMerge`, default: `true`)
 
@@ -236,6 +242,10 @@ the sibling ports leave hex references literal).
 
 _Heads-up:_ If you also enable `comma: true`, entities are interpreted in each comma-separated value after the split, so
 the list is kept: `a=1,%26%239786%3B` gives `["a": ["1", "☺"]]`, and `a[]=1,%26%239786%3B` gives `["a": [["1", "☺"]]]`.
+
+With `interpretNumericEntities` in ISO-8859-1, a dictionary returned by a custom `decoder`, or a list inside a returned
+list, becomes its Swift description (`["k": "A"]`); Node `qs` gives `[object Object]` for a dictionary and joins a list
+(`x,A`).
 
 ### Lists
 
@@ -385,8 +395,13 @@ try Qs.decode("a=c%2Cd,e", options: .init(comma: true))
 ```
 
 A custom `encoder` is called once per element with the element itself (a number stays a number), and then once for the
-key. A nested list is written as its own elements joined by `,`, so its commas are encoded (`[["x", "y"], "z"]` →
-`x%2Cy,z`). A list holding one `nil`/`NSNull` is a null value; a list holding one empty string is an empty value.
+key. With the default encoder, a nested list is written as its own elements joined by `,`, so its commas are encoded
+(`[["x", "y"], "z"]` → `x%2Cy,z`). A custom encoder is given the nested list instead, with any dates in it already
+serialized. A list holding one `nil`/`NSNull` is a null value; a list holding one empty string is an empty value.
+
+Only a Swift `Array` or an `NSArray` is written as a list. A set, a lazy sequence or an `ArraySlice`, for example, is
+not: as an element of a list or as the value of a key it is written as its Swift description, and dates in it are not
+serialized.
 
 _Note:_ When you select `.comma`, you can set `commaRoundTrip = true` to append `[]` for single‑element lists so they can decode back into arrays. Set `commaCompactNulls = true` to drop `NSNull`/`nil` entries before joining (e.g., `["one", NSNull(), nil, "two"]` → `one,two`). If all entries are `NSNull`/`nil`, the key is omitted; if filtering leaves a single item and `commaRoundTrip = true`, `[]` is preserved.
 
@@ -472,6 +487,20 @@ try Qs.encode(
 )
 // "a=7"
 ```
+
+Neither `dateSerializer` nor a custom `encoder` should change the value being encoded. Swift arrays and dictionaries are
+values, so only a reference type such as `NSMutableArray` or `NSMutableDictionary` can be changed this way. `QsSwift`
+copies the elements of a list and the keys of a dictionary when it reaches them, so a change may or may not show in the
+output.
+
+### Data
+
+```swift
+try Qs.encode(["a": Data([0xE9])], options: .init(charset: .isoLatin1))
+// "a=%E9"
+```
+
+With `charset: .isoLatin1`, `Data` is read as ISO-8859-1; Node `qs` always reads a `Buffer` as UTF-8.
 
 ### Sorting and filtering
 
