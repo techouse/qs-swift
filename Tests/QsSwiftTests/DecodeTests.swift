@@ -127,7 +127,7 @@ struct DecodeTests {
     do {
       let opts = DecodeOptions(duplicates: .combine)
       let res = try Decoder.parseQueryStringValues("a=1&a=2", options: opts)
-      #expect((res["a"] as? [Any?])?.compactMap { $0 as? String } == ["1", "2"])
+      #expect(asStrings(res["a"]) == ["1", "2"])
     }
 
     // first
@@ -156,9 +156,7 @@ struct DecodeTests {
     )
 
     let result = try Decoder.parseQueryStringValues("tags=a,b", options: opts)
-    let values = result["tags"] as? [Any]
-    let strings = values?.compactMap { $0 as? String }
-    #expect(strings == ["A", "B"])
+    #expect(asStrings(result["tags"]) == ["A", "B"])
   }
 
   @Test("decode - throws when input is not a String or Dictionary")
@@ -412,7 +410,7 @@ struct DecodeTests {
     let a = r["a"] as? [Any]
     let first = a?.first as? [Any]
     #expect(a?.count == 1)
-    #expect(first?.compactMap { $0 as? String } == ["b", "c"])
+    #expect(asStrings(first) == ["b", "c"])
   }
 
   @Test("comma: explicit [] groups stay nested above the old allocation threshold")
@@ -657,20 +655,22 @@ struct DecodeTests {
       "9007199254740992",
       "9007199254740993",
       "9007199254740994",
-      String(Int.max - 1),
-      String(Int.max),
+      String(Int64.max - 1),
+      String(Int64.max),
       "99999999999999999999999999",
     ] {
       for shouldThrow in [false, true] {
         let opts = DecodeOptions(throwOnLimitExceeded: shouldThrow)
         let forward = try Qs.decode("a[\(index)]=x&a=y", options: opts)
         let values = try #require(forward["a"] as? [Any])
+        try #require(values.count == 2)
         let indexed = try #require(values.first as? [String: Any])
         #expect(indexed[index] as? String == "x", Comment(rawValue: index))
         #expect(values[1] as? String == "y", Comment(rawValue: index))
 
         let reverse = try Qs.decode("a=y&a[\(index)]=x", options: opts)
         let reverseValues = try #require(reverse["a"] as? [Any])
+        try #require(reverseValues.count == 2)
         #expect(reverseValues.first as? String == "y", Comment(rawValue: index))
         let reverseIndexed = try #require(reverseValues[1] as? [String: Any])
         #expect(reverseIndexed[index] as? String == "x", Comment(rawValue: index))
@@ -5154,7 +5154,7 @@ private func as2DStrings(_ value: Any?) -> [[String]]? {
   out.reserveCapacity(outer.count)
   for innerAny in outer {
     guard let inner = arrayElements(innerAny) else { return nil }
-    let row = inner.compactMap { unwrapOptional($0) as? String }
+    guard let row = asStrings(inner) else { return nil }
     out.append(row)
   }
   return out
@@ -5201,12 +5201,17 @@ func parseQuery_interpretsNumericEntities() throws {
 
 private func isNSNullValue(_ v: Any?) -> Bool { v is NSNull }
 
+/// The elements as strings, or `nil` when any of them is not one, so no assertion passes by dropping it.
 private func asStrings(_ v: Any?) -> [String]? {
-  arrayElements(v)?.compactMap { unwrapOptional($0) as? String }
+  guard let elements = arrayElements(v) else { return nil }
+  let strings = elements.compactMap { unwrapOptional($0) as? String }
+  return strings.count == elements.count ? strings : nil
 }
 
 private func flatStrings(_ v: Any?) -> [String]? {
-  (v as? [Any])?.compactMap { ($0 as AnyObject) as? String }
+  guard let elements = v as? [Any] else { return nil }
+  let strings = elements.compactMap { ($0 as AnyObject) as? String }
+  return strings.count == elements.count ? strings : nil
 }
 
 private func asDictAnyHashable(_ v: Any?) -> [AnyHashable: Any]? { v as? [AnyHashable: Any] }

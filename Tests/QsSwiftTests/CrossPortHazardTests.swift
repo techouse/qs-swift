@@ -107,7 +107,7 @@ struct CrossPortHazardTests {
     #expect(leakedInternals(custom).isEmpty)
     #expect(custom["c"] is NSNull)
     let a = try #require(custom["a"] as? [Any])
-    #expect(a.count == 3)
+    try #require(a.count == 3)
     #expect(a[0] as? [String] == ["p", "q"])
     #expect(a[1] as? [String: String] == ["k": "v"])
     #expect(a[2] is NSNull)
@@ -200,6 +200,7 @@ struct CrossPortHazardTests {
       #expect(a.count == 1)
       let merged = try #require(a.first as? [String: Any])
       #expect(merged["b"] as? [String] == ["c", "c"])
+      try expectTwoCutBackReferences(merged["self"])
       #expect(leakedInternals(decoded).isEmpty)
 
       // Force the original three-way collision in order: the first map is
@@ -212,8 +213,16 @@ struct CrossPortHazardTests {
       #expect(list.first as? String == "x")
       let last = try #require(list.last as? [String: Any])
       #expect(last["b"] as? [String] == ["c", "c"])
+      try expectTwoCutBackReferences(last["self"])
       #expect(leakedInternals(list).isEmpty)
     }
+  }
+
+  /// Each map's reference to itself is cut to null, and the merge keeps both nulls.
+  private func expectTwoCutBackReferences(_ value: Any?) throws {
+    let cut = try #require(value as? [Any])
+    #expect(cut.count == 2)
+    #expect(cut.allSatisfy { $0 is NSNull })
   }
 }
 
