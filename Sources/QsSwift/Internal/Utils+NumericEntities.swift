@@ -16,7 +16,7 @@ extension Utils {
   /// - Returns: A new string with numeric entities replaced by their corresponding characters.
   @usableFromInline
   static func interpretNumericEntities(_ str: String) -> String {
-    guard str.utf8.count >= 4, str.contains("&#") else { return str }
+    guard str.utf8.count >= 4, str.utf8.contains(0x26) else { return str }
 
     let utf8 = str.utf8
     var result = ""

@@ -32,9 +32,9 @@ extension QsSwift.Decoder {
     options: DecodeOptions
   ) -> [String] {
     var bases: [String] = []
-    for key in obj.keys where key.count > 2 && key.hasSuffix("[]") {
-      let base = String(key.dropLast(2))
-      if !base.hasSuffix("[]"), obj[base] != nil {
+    for key in obj.keys where key.utf8.count > 2 && key.hasEmptyBracketsSuffix {
+      let base = key.droppingEmptyBracketsSuffix()
+      if !base.hasEmptyBracketsSuffix, obj[base] != nil {
         bases.append(base)
       }
     }
@@ -130,7 +130,7 @@ extension QsSwift.Decoder {
     firstByGroup.reserveCapacity(eligible.count)
     for idx in logKeys.indices {
       let entryKey = logKeys[idx]
-      let group = entryKey.hasSuffix("[]") ? String(entryKey.dropLast(2)) : entryKey
+      let group = entryKey.hasEmptyBracketsSuffix ? entryKey.droppingEmptyBracketsSuffix() : entryKey
       guard valsByGroup[group] != nil else { continue }
       if valsByGroup[group]?.isEmpty == true {
         firstByGroup.append((group, entryKey))

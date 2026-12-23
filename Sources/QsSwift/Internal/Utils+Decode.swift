@@ -13,11 +13,12 @@ extension QsSwift.Utils {
   static func decode(_ str: String?, charset: String.Encoding = .utf8) -> String? {
     guard let str = str else { return nil }
 
-    let hasPlus = str.contains("+")
-    let hasPercent = str.contains("%")
+    // Bytes, because a combining mark after `+` makes both one `Character`.
+    let hasPlus = str.utf8.contains(0x2B)
+    let hasPercent = str.utf8.contains(0x25)
     if !hasPlus, !hasPercent { return str }
 
-    let strWithoutPlus = hasPlus ? str.replacingOccurrences(of: "+", with: " ") : str
+    let strWithoutPlus = hasPlus ? String.text(str.utf8.map { $0 == 0x2B ? 0x20 : $0 }) : str
 
     if charset == .isoLatin1 {
       if !hasPercent { return strWithoutPlus }

@@ -53,10 +53,7 @@ extension QsSwift.Decoder {
     var hasPair = false
 
     // Strip "?" if requested (do not globally normalize %5B/%5D; normalize only within the key slice).
-    let cleanStr =
-      (options.ignoreQueryPrefix && str.hasPrefix("?"))
-      ? String(str.dropFirst())
-      : str
+    let cleanStr = options.ignoreQueryPrefix ? str.droppingQueryPrefix() : str
 
     // Parameter limit handling (Int.max == effectively unlimited)
     let limit: Int? = (options.parameterLimit == .max) ? nil : options.parameterLimit
@@ -110,23 +107,21 @@ extension QsSwift.Decoder {
       // opening bracket before the first equals sign (qs #658).
       let pos = splitPosition(in: part)
       // `[]` belongs to the key, which is the whole part when there is no `=` (qs 6.17.2).
-      let hadBracketedEmpty = hasBracketedEmptySuffix(
-        part,
-        splitOffset: pos == -1 ? part.count : pos
-      )
+      let keyEnd = pos ?? part.endIndex
+      let hadBracketedEmpty = hasBracketedEmptySuffix(part, keyEnd: keyEnd)
 
       let key: String
       var value: Any
 
-      if pos == -1 {
+      if pos == nil {
         guard let decodedKey = decodeQueryKey(part, options: options, charset: charset) else {
           continue
         }
         key = canonicalDotEscapes(decodedKey, options: options)
         value = options.strictNullHandling ? NSNull() : ""
       } else {
-        let keyRaw = String(part.prefix(pos))
-        let rhs = String(part.dropFirst(pos + 1))
+        let keyRaw = String(part[..<keyEnd])
+        let rhs = String(part[part.utf8.index(after: keyEnd)...])
 
         guard let decodedKey = decodeQueryKey(keyRaw, options: options, charset: charset) else {
           continue
@@ -204,10 +199,10 @@ extension QsSwift.Decoder {
         }
       } else {
         if trackFold && !hasPair {
-          if key.hasSuffix("[]") {
+          if key.hasEmptyBracketsSuffix {
             hasBracketKey = true
-            if key.count > 2 {
-              hasPair = obj[String(key.dropLast(2))] != nil
+            if key.utf8.count > 2 {
+              hasPair = obj[key.droppingEmptyBracketsSuffix()] != nil
             }
           } else if hasBracketKey {
             hasPair = obj[key + "[]"] != nil
@@ -248,8 +243,7 @@ extension QsSwift.Decoder {
   /// single spelling here, where `duplicates` compares keys (qs 6.17.2).
   @inline(__always)
   private static func canonicalDotEscapes(_ key: String, options: DecodeOptions) -> String {
-    guard options.getDecodeDotInKeys, key.contains("%2e") else { return key }
-    return key.replacingOccurrences(of: "%2e", with: "%2E")
+    options.getDecodeDotInKeys ? key.replacingLiteral("%2e", with: "%2E") : key
   }
 
   @inline(__always)
@@ -282,10 +276,7 @@ extension QsSwift.Decoder {
       return nil
     }
 
-    let cleanStr =
-      (options.ignoreQueryPrefix && str.hasPrefix("?"))
-      ? String(str.dropFirst())
-      : str
+    let cleanStr = options.ignoreQueryPrefix ? str.droppingQueryPrefix() : str
 
     let limit: Int? = (options.parameterLimit == .max) ? nil : options.parameterLimit
     if let limit, limit <= 0 {
@@ -884,11 +875,11 @@ extension QsSwift.Decoder {
       // qs recognizes escaped brackets before splitting. Only unescape brackets
       // used by the delimiter here, retaining the other escapes for splitPosition.
       var raw = input
-      if literal.value.contains("[") {
-        raw = raw.replacingOccurrences(of: "%5B", with: "[", options: .caseInsensitive)
+      if literal.value.utf8.contains(UInt8(ascii: "[")) {
+        raw = raw.replacingLiteral("%5B", with: "[").replacingLiteral("%5b", with: "[")
       }
-      if literal.value.contains("]") {
-        raw = raw.replacingOccurrences(of: "%5D", with: "]", options: .caseInsensitive)
+      if literal.value.utf8.contains(UInt8(ascii: "]")) {
+        raw = raw.replacingLiteral("%5D", with: "]").replacingLiteral("%5d", with: "]")
       }
       return try collectRawStringParts(raw, delimiter: literal.value, maxParts: maxParts)
     }
@@ -913,26 +904,11 @@ extension QsSwift.Decoder {
     var parts: [String] = []
     parts.reserveCapacity(16)
 
-    let singleCharDelimiter = delimiter.count == 1
-    let delimiterChar: Character? = singleCharDelimiter ? delimiter.first : nil
-
     var start = input.startIndex
     while true {
       if let maxParts, parts.count >= maxParts { break }
 
-      let nextRange: Range<String.Index>? = {
-        if singleCharDelimiter {
-          guard let delimiterChar else {
-            return nil
-          }
-          guard let idx = input[start...].firstIndex(of: delimiterChar) else {
-            return nil
-          }
-          return idx..<input.index(after: idx)
-        }
-        return input.range(of: delimiter, range: start..<input.endIndex)
-      }()
-
+      let nextRange = input.literalRange(of: delimiter, from: start)
       let end = nextRange?.lowerBound ?? input.endIndex
       parts.append(String(input[start..<end]))
 
@@ -953,14 +929,14 @@ extension QsSwift.Decoder {
     return Array(parts.prefix(maxParts))
   }
 
-  /// The key/value split position of one raw part, in `Character`s (`-1` when there is no `=`).
+  /// The key/value split position of one raw part (`nil` when there is no `=`).
   ///
   /// `]=` lets a bracket group contain `=` (`a[>=]=23`), but only a group that opens before the
   /// first `=`: a `%5D=` inside a value (a URL from `encodeURI`, say) must not move the split
   /// (qs 6.17.2, #658). A literal `]=` still ends the key wherever it is. Encoded brackets
   /// (`%5B`/`%5D`, either hex case) count as brackets, as `qs` decodes them before splitting.
   @inline(__always)
-  private static func splitPosition(in part: String) -> Int {
+  private static func splitPosition(in part: String) -> String.Index? {
     let utf8 = part.utf8
     var firstEquals: String.Index?
     var bracketEquals: String.Index?
@@ -1011,25 +987,19 @@ extension QsSwift.Decoder {
       index = next
     }
 
-    guard let firstEquals else { return -1 }
-    let split: String.Index
+    guard let firstEquals else { return nil }
     if let bracketEquals, bracketEquals != firstEquals,
       opensBeforeFirstEquals || hasLiteralBracketEquals
     {
-      split = bracketEquals
-    } else {
-      split = firstEquals
+      return bracketEquals
     }
-    return part.distance(from: part.startIndex, to: split)
+    return firstEquals
   }
 
   /// Detects normalized key suffix `[]`, allowing literal and encoded brackets to mix.
   @inline(__always)
-  private static func hasBracketedEmptySuffix(_ part: String, splitOffset: Int) -> Bool {
-    guard splitOffset > 0 else { return false }
-
-    let splitIndex = part.index(part.startIndex, offsetBy: splitOffset)
-    let bytes = part[..<splitIndex].utf8
+  private static func hasBracketedEmptySuffix(_ part: String, keyEnd: String.Index) -> Bool {
+    let bytes = part[..<keyEnd].utf8
 
     guard
       let beforeClose = consumeTrailingBracket(

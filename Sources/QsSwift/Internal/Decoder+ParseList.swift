@@ -27,7 +27,7 @@ extension QsSwift.Decoder {
     options: DecodeOptions,
     currentListLength: Int
   ) throws -> Any? {
-    if let stringVal = value as? String, !stringVal.isEmpty, options.comma, stringVal.contains(",") {
+    if let stringVal = value as? String, !stringVal.isEmpty, options.comma, stringVal.utf8.contains(0x2C) {
       if options.throwOnLimitExceeded {
         var commaCount = 0
         for byte in stringVal.utf8 where byte == 0x2C {
@@ -71,12 +71,12 @@ extension QsSwift.Decoder {
 
     var start = value.startIndex
     while true {
-      let comma = value[start...].firstIndex(of: ",")
+      let comma = value.utf8[start...].firstIndex(of: 0x2C)
       let end = comma ?? value.endIndex
       parts.append(String(value[start..<end]))
 
       guard let comma else { break }
-      start = value.index(after: comma)
+      start = value.utf8.index(after: comma)
     }
 
     return parts

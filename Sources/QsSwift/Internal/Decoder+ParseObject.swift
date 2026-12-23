@@ -98,10 +98,9 @@ extension QsSwift.Decoder {
       } else {
         // Strip surrounding brackets, e.g. "[0]" -> "0", "[]" -> ""
         let cleanRoot: String = {
-          if root.hasPrefix("["), root.hasSuffix("]"), root.count >= 2 {
-            let start = root.index(after: root.startIndex)
-            let end = root.index(before: root.endIndex)
-            return String(root[start..<end])
+          let bytes = root.utf8
+          if bytes.count >= 2, bytes.first == UInt8(ascii: "["), bytes.last == UInt8(ascii: "]") {
+            return String(root[bytes.index(after: bytes.startIndex)..<bytes.index(before: bytes.endIndex)])
           }
           return root
         }()
