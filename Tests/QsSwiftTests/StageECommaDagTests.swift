@@ -164,7 +164,7 @@ struct StageECommaDagTests {
     }
   #endif
 
-  @Test("wide shared child in native Swift outer array preserves identity and stays linear")
+  @Test("a wide shared child in a native Swift array keeps its identity")
   func wideSharedChild() throws {
     let child = NSMutableArray(array: Array(repeating: "x" as NSString, count: 40))
     let wide: [Any] = Array(repeating: child, count: 40)
