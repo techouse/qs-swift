@@ -244,14 +244,21 @@ All throwing APIs fill `NSError **` with domains and codes that mirror Swift:
     - `QsEncodeErrorCodeDepthExceeded` (`2`) when serialization exceeds `QsEncodeOptions.depth`.
       `error.userInfo[QsEncodeErrorInfo.maxDepthKey]` contains the configured integer limit.
       `[QsEncodeError maxDepthFrom:error]` reads this metadata as a nullable `NSNumber *`.
+    - `QsEncodeErrorCodeUnsupportedCharset` (`3`)
 
 The encode depth limit defaults to `NSIntegerMax` (unlimited). It bounds serializer traversal,
 not the bridge's input-conversion pass or total input size.
 - **Decode**: `QsDecodeErrorInfo.domain` with codes:
-    - `QsDecodeErrorCodeParameterLimitNotPositive`
-    - `QsDecodeErrorCodeParameterLimitExceeded`
-    - `QsDecodeErrorCodeListLimitExceeded`
-    - `QsDecodeErrorCodeDepthExceeded`
+    - `QsDecodeErrorCodeParameterLimitNotPositive` (`1`)
+    - `QsDecodeErrorCodeParameterLimitExceeded` (`2`)
+    - `QsDecodeErrorCodeListLimitExceeded` (`3`)
+    - `QsDecodeErrorCodeDepthExceeded` (`4`)
+    - `QsDecodeErrorCodeEmptyDelimiter` (`5`)
+    - `QsDecodeErrorCodeDecodeDotInKeysRequiresAllowDots` (`6`)
+    - `QsDecodeErrorCodeUnsupportedCharset` (`7`)
+
+The bridge adjusts an unsupported charset, a `parameterLimit` below 1 and `decodeDotInKeys` without `allowDots`
+before it calls the library, so it never reports decode codes `1`, `6` and `7` or encode code `3`.
 
 ```objc
 NSError *err = nil;
