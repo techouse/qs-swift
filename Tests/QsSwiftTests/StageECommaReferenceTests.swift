@@ -101,6 +101,13 @@ struct StageECommaReferenceTests {
     NSMutableArray(array: Array(repeating: "x" as NSString, count: count))
   }
 
+  /// A list that holds `child` and is long enough to be recorded itself.
+  private static func longList(holding child: Any) -> NSMutableArray {
+    let list = strings()
+    list.add(child)
+    return list
+  }
+
   /// Runs `build`'s list through one of the walks. `build` gets a shared array of 20 strings.
   private static func trace(
     reference: Bool, maxDepth: Int, _ build: (NSMutableArray, Probe) -> [Any]
@@ -180,12 +187,12 @@ struct StageECommaReferenceTests {
     for maxDepth in 0...9 {
       // The height of a list includes the lists inside it.
       Self.expectSame(maxDepth: maxDepth, "walked, depth \(maxDepth)") { shared, _ in
-        let outer = NSMutableArray(object: NSMutableArray(object: shared))
+        let outer = Self.longList(holding: NSMutableArray(object: shared))
         return [outer, [[outer] as [Any]] as [Any]]
       }
       // Also when a list inside it was itself reused.
       Self.expectSame(maxDepth: maxDepth, "reused, depth \(maxDepth)") { shared, _ in
-        let outer = NSMutableArray(object: shared)
+        let outer = Self.longList(holding: shared)
         return [shared, outer, [[outer] as [Any]] as [Any]]
       }
       // An empty list adds nothing.
@@ -198,7 +205,7 @@ struct StageECommaReferenceTests {
 
   @Test("a list reused as a whole is checked against the depth of that call")
   func recordedDepthOfWholeList() throws {
-    let list = NSMutableArray(object: Self.strings())
+    let list = Self.longList(holding: Self.strings())
     var memo = CommaList.DateMemo()
     _ = try CommaList.serializingDates(list, depth: 1, maxDepth: 4, memo: &memo) { _ in "" }
     _ = try CommaList.serializingDates(list, depth: 2, maxDepth: 4, memo: &memo) { _ in "" }
@@ -228,7 +235,8 @@ struct StageECommaReferenceTests {
     }
 
     /// Replaces the class of `object` with a subclass whose `-class` still names the original, as
-    /// key-value observing does. It reports `-class`, `-isKindOfClass:` and fast enumeration.
+    /// key-value observing does. It reports `-class`, `-isKindOfClass:`, `-count` and fast
+    /// enumeration.
     private static func hook(_ object: AnyObject, _ probe: Probe) -> AnyObject {
       let original: AnyClass = object_getClass(object)!
       let name = "QsStageEHooked_\(NSStringFromClass(original))"
@@ -263,6 +271,16 @@ struct StageECommaReferenceTests {
           return enumerate($0, selector, $1, $2, $3)
         }
         class_addMethod(hooked, selector, imp_implementationWithBlock(block), "Q@:^v^@Q")
+
+        typealias Count = @convention(c) (AnyObject, Selector) -> Int
+        let countSelector = NSSelectorFromString("count")
+        let count = unsafeBitCast(
+          class_getMethodImplementation(original, countSelector)!, to: Count.self)
+        let countBlock: @convention(block) (AnyObject) -> Int = {
+          report($0, "count")
+          return count($0, countSelector)
+        }
+        class_addMethod(hooked, countSelector, imp_implementationWithBlock(countBlock), "Q@:")
       }
       objc_registerClassPair(hooked)
       object_setClass(object, hooked)
@@ -297,6 +315,29 @@ struct StageECommaReferenceTests {
             #expect(trace.contains("class"))
           }
         }
+      }
+    }
+
+    @Test("a list whose class is replaced after it was walked is then read as before")
+    func classReplacedDuringTheWalk() {
+      let places: [(NSMutableArray) -> [Any]] = [
+        { [$0, Self.date, $0] },
+        { [[$0, Self.date, $0] as [Any], $0] },
+        { [NSMutableArray(array: [$0, Self.date, $0])] },
+        { [[$0, $0, Self.date, $0] as [Any]] },
+      ]
+      for (index, place) in places.enumerated() {
+        let trace = Self.expectSame("place \(index)") { shared, probe in
+          probe.onCall = {
+            guard $0 == 1 else { return }
+            // Whether casting an array this short sends `-count` depends on an earlier cast, made
+            // when it had at least 6 elements.
+            while shared.count > 5 { shared.removeLastObject() }
+            _ = Self.hook(shared, probe)
+          }
+          return place(shared)
+        }
+        #expect(trace.contains("enumerate"))
       }
     }
 

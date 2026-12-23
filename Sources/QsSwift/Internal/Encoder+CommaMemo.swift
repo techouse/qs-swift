@@ -14,7 +14,7 @@ extension CommaList {
     static let minWork = 16
 
     /// The recorded lists, kept alive, with their heights (see `Frame.height`).
-    private var recorded: [ObjectIdentifier: (list: Any, height: Int)] = [:]
+    private var recorded: [ObjectIdentifier: (list: NSArray, height: Int)] = [:]
     private var isOn = true
 
     mutating func turnOff() {
@@ -22,8 +22,11 @@ extension CommaList {
       recorded = [:]
     }
 
-    mutating func record(_ list: Any, _ id: ObjectIdentifier, _ work: Int, _ height: Int) {
-      if isOn, work >= Self.minWork { recorded[id] = (list, height) }
+    /// Records `list` if walking it again is worth avoiding. Returns whether it did.
+    mutating func record(_ list: NSArray, _ work: Int, _ height: Int) -> Bool {
+      guard isOn, work >= Self.minWork else { return false }
+      recorded[ObjectIdentifier(list)] = (list, height)
+      return true
     }
 
     /// The height of a recorded built-in array. If `nil`, the array has to be read, so this also

@@ -39,27 +39,28 @@ internal enum CommaList {
     if rootKind == nil {
       memo.turnOff()
       if let date = value as? Date { return serialize(date) }
-      guard isList(value) else { return value }
     }
-    if rootKind == .foundationArray, let array = value as? NSArray,
-      let height = memo.heightBeforeReading(array)
-    {
+    let rootArray = rootKind == .foundationArray ? value as? NSArray : nil
+    if let array = rootArray, let height = memo.heightBeforeReading(array) {
       guard height <= budget else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
       return value
     }
+    // Done for a built-in array too. The cast copies it, and Foundation may then share its
+    // storage. If its class is replaced later, that decides which calls the next cast makes.
+    if rootKind != .swiftArray, !isList(value) { return value }
 
-    var stack = [frame(for: value)]
+    var stack = [frame(for: value, rootArray)]
     var active = Set<ObjectIdentifier>()
-    if let id = stack[0].identity { active.insert(id) }
+    if let array = stack[0].array { active.insert(ObjectIdentifier(array)) }
 
     while true {
       let top = stack.count - 1
       if stack[top].index == stack[top].items.count {
-        let done = stack.removeLast()
-        if let id = done.identity {
-          active.remove(id)
+        var done = stack.removeLast()
+        if let array = done.array {
+          active.remove(ObjectIdentifier(array))
           // This is a built-in array, or the memo is off: a custom list has turned it off.
-          if !done.changed { memo.record(done.original, id, done.work, done.height) }
+          if !done.changed, memo.record(array, done.work, done.height) { done.work = 1 }
         }
         let result: Any = done.changed ? done.mapped : done.original
         if stack.isEmpty { return result }
@@ -77,29 +78,26 @@ internal enum CommaList {
         stack[top].acceptKnownLeaf(item)
         continue
       }
-      if kind == nil {
-        memo.turnOff()
-        guard isList(item) else {
-          let mapped = dateMapped(item, serialize)
-          // Kept even if unchanged. Otherwise a later change in this list would store the plain
-          // item instead, which differs where the compiler boxes `mapped` (see `dateMapped`).
-          stack[top].accept(mapped, changed: !(item is String) && mapped is String, keep: true)
-          continue
-        }
-      }
-      if kind == .foundationArray, let array = item as? NSArray,
-        !active.contains(ObjectIdentifier(array)), let height = memo.heightBeforeReading(array)
-      {
+      if kind == nil { memo.turnOff() }
+      let array = kind == .foundationArray ? item as? NSArray : nil
+      if let array, let height = memo.heightBeforeReading(array) {
         guard height <= budget - stack.count else { throw EncodeError.depthExceeded(maxDepth: maxDepth) }
         stack[top].accept(item, changed: false)
-        stack[top].include(work: DateMemo.minWork, height: height)
+        stack[top].include(work: 1, height: height)
+        continue
+      }
+      if kind != .swiftArray, !isList(item) {
+        let mapped = dateMapped(item, serialize)
+        // Kept even if unchanged. Otherwise a later change in this list would store the plain
+        // item instead, which differs where the compiler boxes `mapped` (see `dateMapped`).
+        stack[top].accept(mapped, changed: !(item is String) && mapped is String, keep: true)
         continue
       }
 
       // A list that contains itself is read once more before it is cut off. Its custom class, or
       // its custom elements, can observe that.
-      let child = frame(for: item)
-      if let id = child.identity, !active.insert(id).inserted {
+      let child = frame(for: item, array)
+      if let array = child.array, !active.insert(ObjectIdentifier(array)).inserted {
         stack[top].accept("", changed: true)
         continue
       }
@@ -132,7 +130,8 @@ internal enum CommaList {
   private struct Frame {
     let original: Any
     let items: [Any]
-    let identity: ObjectIdentifier?
+    /// `original` if it is an `NSArray`, which can contain itself.
+    let array: NSArray?
     var index = 0
     var mapped: [Any] = []
     var changed = false
@@ -140,7 +139,8 @@ internal enum CommaList {
     // Used by the date pass only. There, `mapped` stays empty until a value has changed or has
     // to be kept.
 
-    /// Lists entered plus elements read.
+    /// The steps to walk this list again: lists entered plus elements read. A recorded list
+    /// inside it counts as one.
     var work = 1
     /// Non-empty lists on the longest path into this one, itself included.
     var height = 0
@@ -186,13 +186,13 @@ internal enum CommaList {
   ) rethrows -> Any {
     var active = Set<ObjectIdentifier>()
     var stack = [frame(for: root)]
-    if let id = stack[0].identity { active.insert(id) }
+    if let array = stack[0].array { active.insert(ObjectIdentifier(array)) }
 
     while true {
       let top = stack.count - 1
       if stack[top].index == stack[top].items.count {
         let done = stack.removeLast()
-        if let id = done.identity { active.remove(id) }
+        if let array = done.array { active.remove(ObjectIdentifier(array)) }
         let result = finish(done.original, done.mapped, done.changed)
         if stack.isEmpty { return result }
         // A nested list that was rebuilt changes its parent too.
@@ -208,12 +208,11 @@ internal enum CommaList {
 
       if isList(item) {
         let child = frame(for: item)
-        if let id = child.identity, active.contains(id) {
+        if let array = child.array, !active.insert(ObjectIdentifier(array)).inserted {
           stack[top].mapped.append(cycle)
           stack[top].changed = true
           continue
         }
-        if let id = child.identity { active.insert(id) }
         stack.append(child)
         continue
       }
@@ -224,10 +223,11 @@ internal enum CommaList {
     }
   }
 
-  private static func frame(for list: Any) -> Frame {
-    if type(of: list) is AnyClass, let array = list as? NSArray {
-      return Frame(original: list, items: array.map { $0 }, identity: ObjectIdentifier(array))
+  /// `known` is `list` if that is already known to be a built-in array.
+  private static func frame(for list: Any, _ known: NSArray? = nil) -> Frame {
+    if let array = known ?? (type(of: list) is AnyClass ? list as? NSArray : nil) {
+      return Frame(original: list, items: array.map { $0 }, array: array)
     }
-    return Frame(original: list, items: list as? [Any] ?? [], identity: nil)
+    return Frame(original: list, items: list as? [Any] ?? [], array: nil)
   }
 }
