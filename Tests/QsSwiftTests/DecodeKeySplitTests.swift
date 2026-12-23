@@ -43,6 +43,26 @@ struct DecodeKeySplitTests {
     }
   }
 
+  // Expected values from Node qs 6.17.2, which splits the raw and the unescaped query and lets `]=`
+  // end the key if the raw part holds a literal one, or if the two splits differ in length.
+  @Test("an escape that is not part of a bracket delimiter stays an escape for the key split")
+  func bracketDelimiterKeepsEscapes() throws {
+    func decode(_ query: String, _ delimiter: String, limit: Int = 1000) throws -> [String: Any] {
+      try Qs.decode(query, options: .init(delimiter: StringDelimiter(delimiter), parameterLimit: limit))
+    }
+    #expect(deepEqual(try decode("a=x%5D=y", "]|"), ["a": "x]=y"]))
+    #expect(deepEqual(try decode("a=x]=y", "]|"), ["a=x]": "y"]))
+    #expect(deepEqual(try decode("a=x%5D|b=2", "]|"), ["a": "x", "b": "2"]))
+    // The literal `]=` counts for its own part only.
+    #expect(deepEqual(try decode("a=1]=2]|b=x%5D=y", "]|"), ["a=1]": "2", "b": "x]=y"]))
+    #expect(deepEqual(try decode("a%5Bb%5D=v]|c=1%5D=2", "]|"), ["a": ["b": "v"], "c": "1]=2"]))
+    #expect(deepEqual(try decode("a%5B>=%5D=2]|b=x%5D=y", "]|"), ["a": [">=": "2"], "b": "x]=y"]))
+    // An escaped delimiter makes the splits differ, but only within parameterLimit.
+    #expect(deepEqual(try decode("a=x%5D=y%5D|b=2", "]|"), ["a=x]": "y", "b": "2"]))
+    #expect(deepEqual(try decode("a=x%5D=y%5D|b=2", "]|", limit: 1), ["a": "x]=y"]))
+    #expect(deepEqual(try decode("a%5Bk=v%5D=w", "["), ["a": "", "k=v]": "w"]))
+  }
+
   @Test("a literal ]= still ends the key wherever it is")
   func literalBracketEquals() throws {
     #expect(deepEqual(try Qs.decode("a=%5Bx]=1"), ["a=": ["x": "1"]]))

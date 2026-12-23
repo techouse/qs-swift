@@ -69,7 +69,7 @@ extension QsSwift.Decoder {
     }()
 
     // Split into raw parts using the provided delimiter.
-    let parts = try collectRawParts(
+    let (parts, literalBracketEquals) = try collectRawParts(
       cleanStr,
       delimiter: options.delimiter,
       maxParts: takeCount
@@ -105,7 +105,7 @@ extension QsSwift.Decoder {
 
       // A literal ]= can end the key anywhere. An encoded close needs an
       // opening bracket before the first equals sign (qs #658).
-      let pos = splitPosition(in: part)
+      let pos = splitPosition(in: part, literalBracketEquals: literalBracketEquals?[index])
       // `[]` belongs to the key, which is the whole part when there is no `=` (qs 6.17.2).
       let keyEnd = pos ?? part.endIndex
       let hadBracketedEmpty = hasBracketedEmptySuffix(part, keyEnd: keyEnd)
@@ -870,30 +870,39 @@ extension QsSwift.Decoder {
   private static let sentinelISOBytes = Array(Sentinel.isoString.utf8)
 
   /// Splits query tokens using the configured delimiter and preserves raw parts.
+  ///
+  /// For a delimiter that holds a bracket, `literalBracketEquals` tells for each part whether a
+  /// literal `]=` may end its key, since the parts no longer show which brackets were escaped.
   private static func collectRawParts(
     _ input: String,
     delimiter: Delimiter,
     maxParts: Int?
-  ) throws -> [String] {
-    if let maxParts, maxParts <= 0 { return [] }
+  ) throws -> (parts: [String], literalBracketEquals: [Bool]?) {
+    if let maxParts, maxParts <= 0 { return ([], nil) }
 
     if let literal = delimiter as? StringDelimiter {
       // qs recognizes escaped brackets before splitting. Only unescape brackets
       // used by the delimiter here, retaining the other escapes for splitPosition.
-      var raw = input
-      if literal.value.utf8.contains(UInt8(ascii: "[")) {
-        raw = raw.replacingLiteral("%5B", with: "[").replacingLiteral("%5b", with: "[")
+      let hasOpen = literal.value.utf8.contains(UInt8(ascii: "["))
+      let hasClose = literal.value.utf8.contains(UInt8(ascii: "]"))
+      var unescaped = input
+      if hasOpen {
+        unescaped = unescaped.replacingLiteral("%5B", with: "[").replacingLiteral("%5b", with: "[")
       }
-      if literal.value.utf8.contains(UInt8(ascii: "]")) {
-        raw = raw.replacingLiteral("%5D", with: "]").replacingLiteral("%5d", with: "]")
+      if hasClose {
+        unescaped = unescaped.replacingLiteral("%5D", with: "]").replacingLiteral("%5d", with: "]")
       }
-      return try collectRawStringParts(raw, delimiter: literal.value, maxParts: maxParts)
+      let parts = try collectRawStringParts(unescaped, delimiter: literal.value, maxParts: maxParts)
+      guard hasOpen || hasClose else { return (parts, nil) }
+
+      // qs also splits the raw query. A literal `]=` there counts for its own part. If an escaped
+      // delimiter made the two splits differ in length, any `]=` counts.
+      let rawParts = try collectRawStringParts(input, delimiter: literal.value, maxParts: maxParts)
+      guard rawParts.count == parts.count else { return (parts, parts.map { _ in true }) }
+      return (parts, rawParts.map { $0.literalRange(of: "]=", from: $0.startIndex) != nil })
     }
 
-    return collectRawIterableParts(
-      delimiter.split(input: input),
-      maxParts: maxParts
-    )
+    return (collectRawIterableParts(delimiter.split(input: input), maxParts: maxParts), nil)
   }
 
   /// Fast path for string delimiters using ordinal scanning.
@@ -941,13 +950,14 @@ extension QsSwift.Decoder {
   /// first `=`: a `%5D=` inside a value (a URL from `encodeURI`, say) must not move the split
   /// (qs 6.17.2, #658). A literal `]=` still ends the key wherever it is. Encoded brackets
   /// (`%5B`/`%5D`, either hex case) count as brackets, as `qs` decodes them before splitting.
+  /// `literalBracketEquals` replaces the check for a literal `]=` when the part cannot show it.
   @inline(__always)
-  private static func splitPosition(in part: String) -> String.Index? {
+  private static func splitPosition(in part: String, literalBracketEquals: Bool?) -> String.Index? {
     let utf8 = part.utf8
     var firstEquals: String.Index?
     var bracketEquals: String.Index?
     var opensBeforeFirstEquals = false
-    var hasLiteralBracketEquals = false
+    var hasLiteralBracketEquals = literalBracketEquals ?? false
     var previousWasClose = false
     var previousWasLiteralClose = false
 
@@ -963,7 +973,7 @@ extension QsSwift.Decoder {
       case 0x3D:  // =
         if firstEquals == nil { firstEquals = index }
         if previousWasClose, bracketEquals == nil { bracketEquals = index }
-        if previousWasLiteralClose { hasLiteralBracketEquals = true }
+        if previousWasLiteralClose, literalBracketEquals == nil { hasLiteralBracketEquals = true }
       case 0x5B:  // [
         isOpen = true
       case 0x5D:  // ]
