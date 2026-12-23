@@ -100,7 +100,6 @@ final class MapMergeFrame: Frame {
     self.accumulator = accumulator
     self.source = source as AnyObject
     if let map = source as? DecodeMap {
-      map.pruneGeneratedIndices()
       // swiftlint:disable:next force_unwrapping
       self.items = map.orderedKeys.map { ($0, map[$0]!) }
       self.sourceOverflowMaxIndex = map.overflowMaxIndex
@@ -203,9 +202,7 @@ final class OverflowMergeFrame: Frame {
   init(target: DecodeMap, source: Any) {
     self.target = target
     self.source = source as AnyObject
-    target.pruneGeneratedIndices()
     if let map = source as? DecodeMap {
-      map.pruneGeneratedIndices()
       // swiftlint:disable:next force_unwrapping
       self.items = map.orderedKeys.map { ($0, map[$0]!) }
       self.sourceOverflowMaxIndex = map.overflowMaxIndex

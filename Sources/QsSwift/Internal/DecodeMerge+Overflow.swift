@@ -10,7 +10,6 @@ extension DecodeMerge {
     offset: Int64,
     options: DecodeOptions
   ) throws -> DecodeMap {
-    source.pruneGeneratedIndices()
     var indexed: [(Int64, Any)] = []
     indexed.reserveCapacity(source.count)
     for key in source.orderedKeys {
@@ -66,7 +65,6 @@ extension DecodeMerge {
     sourceMax: Int64,
     options: DecodeOptions
   ) throws -> DecodeMap {
-    overflow.pruneGeneratedIndices()
     let keys = overflow.orderedKeys
     if !overflow.has("0") {
       let result = DecodeMap(minimumCapacity: overflow.count + 1)
