@@ -295,8 +295,10 @@ struct StageECommaBridgeTraceTests {
 
   /// Describes a custom-encoder argument: `S` for the shared array itself, `A<n>` for another
   /// Foundation array, `R[...]` for a rebuilt Swift array, plain text for scalars.
+  /// Ignores whether a rebuilt leaf is stored as an `Optional`, which depends on the compiler.
+  /// `StageECommaReferenceTests.rebuiltValues` covers that.
   private static func describe(_ value: Any?, shared: NSMutableArray) -> String {
-    guard let value else { return "nil" }
+    guard let value = value.flatMap({ Utils.eraseOptionalLike($0) }) else { return "nil" }
     if type(of: value) is AnyClass {
       let object = value as AnyObject
       if object === shared { return "S" }
@@ -431,24 +433,13 @@ struct StageECommaBridgeTraceTests {
       "\(EncodeError.depthExceeded(maxDepth: 2)) | ",
     ]
     #if os(Linux)
-      // Linux reference traces (476d2b8f on swift:6.1-noble): Swift 6.1 boxes rebuilt leaves as
-      // `Optional`, corelibs-foundation bridging changes the active-ancestor case, and the
-      // callback-created cycle case is skipped because corelibs-foundation crashes on it.
-      func opt(_ text: String) -> String { "Optional(\"\(text)\")" }
-      let ox = Array(repeating: opt("x"), count: 20).joined(separator: " ")
-      let oy = Array(repeating: opt("y"), count: 20).joined(separator: " ")
-      let ox19 = Array(repeating: opt("x"), count: 19).joined(separator: " ")
-      let nested = Array(repeating: "x", count: 20).joined(separator: "%2C") + "%2CN"
-      let expected = [
-        "a=.,.,. | D10 D20 S T1 R[\(ox) \(oy) \(opt("T2"))]",
-        "a=.,.,. | D10 S T1 S",
-        "a=.,.,. | D10 D20 S T1 R[R[\(opt("T2"))] \(ox19)]",
-        "\(EncodeError.depthExceeded(maxDepth: 3)) | D10",
-        "a=.,.,. | D10 D20 D30 S T1 R[\(ox) \(opt("T2")) \(opt("T3"))]",
-        "a=. | D10 D10 R[R[\(ox) \(opt("T1")) \(opt("tail"))] R[\(ox) \(opt("T2")) \(opt("tail"))]]",
-        "a=.,.,. | D10 D20 S T1 R[\(ox) \(opt("T2")) \(opt("b=\(nested),\(nested)"))]",
-        "\(EncodeError.depthExceeded(maxDepth: 2)) | ",
-      ]
+      // Linux reference traces (476d2b8f on swift:6.1-noble): corelibs-foundation bridging changes
+      // the active-ancestor case, and the callback-created cycle case is skipped because
+      // corelibs-foundation crashes on it.
+      var expected = reference
+      let x20 = Array(repeating: "x", count: 20).joined(separator: " ")
+      expected[6] = "a=. | D10 D10 R[R[\(x20) T1 tail] R[\(x20) T2 tail]]"
+      expected.remove(at: 3)
     #else
       let expected = reference
     #endif

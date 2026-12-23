@@ -93,6 +93,11 @@ struct StageECommaReferenceTests {
       if (value as AnyObject) === shared { return "S" }
       return value is NSArray ? "A" : "o"
     }
+    // A stored `Optional` (see `rebuiltValues`). Its value may be an object whose class was replaced,
+    // which must not be printed: a number then calls itself without end.
+    if "\(type(of: value))".hasPrefix("Optional<"), let inner = Utils.eraseOptionalLike(value) {
+      return "?" + describe(inner, shared)
+    }
     guard let array = value as? [Any] else { return "\(value)" }
     return "R[" + array.map { describe($0, shared) }.joined(separator: " ") + "]"
   }
