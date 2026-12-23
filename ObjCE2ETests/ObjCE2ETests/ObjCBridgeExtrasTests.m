@@ -752,8 +752,10 @@ static NSUInteger QsStageELengthCalls;
   XCTAssertTrue(QsStageELengthCalls > 0);
 }
 
-- (void)test_comma_memo_objc_literals_are_reused {
-  id node = @[ @"x", @"caf\u00e9", @1, @1.5, @2.5f, @YES, @[ @"y", @1 ], @[] ];
+- (void)test_comma_memo_objc_string_literals_are_reused {
+  // Not an array literal: the compiler turns one that holds only constants into a constant array,
+  // which is walked each time.
+  id node = [NSArray arrayWithObjects:@"x", @"caf\u00e9", @YES, nil];
   // Walked anew at each occurrence, this takes about 2^24 steps (far more than ten seconds).
   for (NSUInteger i = 0; i < 24; i++) node = @[ node, node ];
   NSDate* start = [NSDate date];

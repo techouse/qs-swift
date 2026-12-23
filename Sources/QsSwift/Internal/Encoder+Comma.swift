@@ -81,7 +81,8 @@ internal enum CommaList {
         memo.turnOff()
         guard isList(item) else {
           let mapped = dateMapped(item, serialize)
-          // Always kept, because making it again would repeat the casts.
+          // Kept even if unchanged. Otherwise a later change in this list would store the plain
+          // item instead, which differs where the compiler boxes `mapped` (see `dateMapped`).
           stack[top].accept(mapped, changed: !(item is String) && mapped is String, keep: true)
           continue
         }
@@ -136,7 +137,8 @@ internal enum CommaList {
     var mapped: [Any] = []
     var changed = false
 
-    // Used by the date pass only. There, `mapped` stays empty while the items are unchanged.
+    // Used by the date pass only. There, `mapped` stays empty until a value has changed or has
+    // to be kept.
 
     /// Lists entered plus elements read.
     var work = 1

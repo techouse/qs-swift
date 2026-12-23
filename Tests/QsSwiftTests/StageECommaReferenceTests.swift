@@ -143,7 +143,35 @@ struct StageECommaReferenceTests {
     return expected
   }
 
+  /// Encodes a list whose nodes hold the same child twice, 20 and then 40 levels deep. Without
+  /// reuse, 20 levels already take seconds, so this fails there and never starts on 40.
+  static func requireReuse(leaf: Any, _ list: (NSMutableArray) -> Any) throws {
+    for depth in [20, 40] {
+      var node = NSMutableArray(object: leaf)
+      for _ in 0..<depth { node = NSMutableArray(array: [node, node]) }
+      let options = EncodeOptions(encoder: { _, _, _ in "." }, listFormat: .comma, encodeValuesOnly: true)
+      let start = DispatchTime.now().uptimeNanoseconds
+      #expect(try Qs.encode(["a": list(node)], options: options) == "a=.,.")
+      let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+      try #require(seconds < 1, "\(depth) levels of \(type(of: leaf)) took \(seconds) s")
+    }
+  }
+
   private static let date = Date(timeIntervalSince1970: 7)
+
+  // MARK: - Values
+
+  @Test("a rebuilt list holds the same values, whatever their position")
+  func rebuiltValues() {
+    // Swift 6.1 and older store them as `Optional`, which `describe` shows.
+    let unknown = Data("d".utf8)
+    let items: [Any] = ["x", unknown, 1, Self.strings(1), ["y", unknown] as [Any]]
+    for index in 0...items.count {
+      var list = items
+      list.insert(Self.date, at: index)
+      Self.expectSame("date at \(index)") { _, _ in [list, [list, "z", unknown] as [Any]] }
+    }
+  }
 
   // MARK: - Depth
 
@@ -291,6 +319,12 @@ struct StageECommaReferenceTests {
           return [shared, [wrapped, "y"] as [Any], shared, [wrapped] as [String], shared, wrapped, shared]
         }
         #expect(trace.contains("kind"))
+        // So does a part of it.
+        let partTrace = Self.expectSame("part, change at \(changeAt)") { shared, probe in
+          probe.onCall = { if $0 == changeAt { shared.add(Self.date) } }
+          return [shared, [Self.customString(probe) as String].map { $0[...] } as [Any], shared]
+        }
+        #expect(partTrace.contains("kind"))
       }
     }
 
@@ -348,24 +382,21 @@ struct StageECommaReferenceTests {
 
     @Test("lists of built-in objects are reused")
     func builtInLeavesAreReused() throws {
-      // A string constant of a system library is an Objective-C literal.
+      // Has the class of an Objective-C string literal.
       let constant: AnyObject = kCFErrorLocalizedDescriptionKey
       let leaves: [Any] = [
         "x", "a literal of more than fifteen characters", "a literal that is not ASCII: \u{e9}",
         String(repeating: "\u{e9}", count: 30), 1, 1.5, true,
         "x" as NSString, constant, constant as! NSString as String,  // swiftlint:disable:this force_cast
+        Substring("part"), Float(1.5), Int8(1), Int64.max, UInt.max,
         NSNumber(value: 1), NSNumber(value: 1e200), NSNull(),
       ]
       for leaf in leaves {
         try #require(CommaList.knownKind(of: leaf) == .leaf, "\(type(of: leaf)): \(leaf)")
         let converted = try #require(NSArray(object: leaf) as Any as? [Any])
         try #require(CommaList.knownKind(of: converted[0]) == .leaf, "\(type(of: leaf)): \(leaf)")
-        // Without reuse this would take 2^40 steps.
-        var node = NSMutableArray(object: leaf)
-        for _ in 0..<40 { node = NSMutableArray(array: [node, node]) }
-        let options = EncodeOptions(encoder: { _, _, _ in "." }, listFormat: .comma, encodeValuesOnly: true)
-        #expect(try Qs.encode(["a": [node, node]], options: options) == "a=.,.")
-        #expect(try Qs.encode(["a": NSMutableArray(array: [node, "y", node])], options: options) == "a=.,.,.")
+        try Self.requireReuse(leaf: leaf) { [$0, $0] }
+        try Self.requireReuse(leaf: leaf) { NSMutableArray(array: [$0, $0]) }
       }
     }
   #else

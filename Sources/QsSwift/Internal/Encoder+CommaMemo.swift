@@ -4,8 +4,11 @@ extension CommaList {
   /// Lists already found free of dates during one COMMA preparation, so a shared list is walked
   /// once.
   ///
-  /// It is only used until user code may run: a callback, or an override called by a cast or by
-  /// reading a list. From then on any list may change, so reuse stops for the rest of the pass.
+  /// Only built-in Foundation arrays on Apple platforms are recorded. Swift arrays have no
+  /// identity, and on Linux nothing is reused (see ``knownKinds``).
+  ///
+  /// Reuse stops for the rest of the pass before user code may run, because that can change any
+  /// list. User code is a callback, or an override called by a cast or by reading a list.
   internal struct DateMemo {
     /// The work (see `Frame.work`) below which walking a list again is cheap enough.
     static let minWork = 16
@@ -50,6 +53,9 @@ extension CommaList {
       if type == String.self, let string = value as? String {
         return knownKinds[ObjectIdentifier(exactType(of: string as NSString))]
       }
+      if type == Substring.self, let part = value as? Substring {
+        return knownKinds[ObjectIdentifier(exactType(of: part.base as NSString))]
+      }
     #endif
     return knownKinds[ObjectIdentifier(type)]
   }
@@ -91,16 +97,21 @@ extension CommaList {
   ///
   /// Everything else counts as unknown and ends reuse for the rest of the pass, so later shared
   /// lists are walked each time they occur. That includes `Date`, `Data`, dictionaries, other
-  /// number and array types, and Foundation's other classes. Methods replaced on a built-in class
-  /// itself are not detected.
+  /// number and array types, and Foundation's other classes. It also includes the classes of
+  /// Objective-C number and array literals (`@1`, `@[ @"a" ]`), which no public API gives a
+  /// sample of: lists that hold such literals are walked each time. Methods replaced on a
+  /// built-in class itself are not detected.
   private static let knownKinds: [ObjectIdentifier: KnownKind] = {
     var kinds: [ObjectIdentifier: KnownKind] = [
-      ObjectIdentifier(Int.self): .leaf,
-      ObjectIdentifier(Double.self): .leaf,
-      ObjectIdentifier(Bool.self): .leaf,
       ObjectIdentifier([Any].self): .swiftArray,
       ObjectIdentifier([String].self): .swiftArray,
     ]
+    let scalars: [Any.Type] = [
+      Bool.self, Double.self, Float.self,
+      Int.self, Int8.self, Int16.self, Int32.self, Int64.self,
+      UInt.self, UInt8.self, UInt16.self, UInt32.self, UInt64.self,
+    ]
+    for scalar in scalars { kinds[ObjectIdentifier(scalar)] = .leaf }
     var leaves: [Any] = [
       NSMutableString(string: "a"), NSNull(),
       NSNumber(value: 1), NSNumber(value: Int64.max), NSNumber(value: 1.5), NSNumber(value: true),
@@ -121,33 +132,15 @@ extension CommaList {
       ]
       for array in arrays { kinds[ObjectIdentifier(exactType(of: array))] = .foundationArray }
 
-      // Objective-C literals (`@"a"`, `@1`, `@1.5`, `@[ @1 ]`). Only the compiler can make these,
-      // so the classes are looked up by name, where the system has them.
-      let literals: [(String, KnownKind)] = [
-        ("__NSCFConstantString", .leaf), ("NSConstantIntegerNumber", .leaf),
-        ("NSConstantFloatNumber", .leaf), ("NSConstantDoubleNumber", .leaf),
-        ("NSConstantArray", .foundationArray),
-      ]
-      for (name, kind) in literals {
-        if let literal = objc_lookUpClass(name), isSystemClass(literal) {
-          kinds[ObjectIdentifier(literal)] = kind
-        }
-      }
+      // A string constant of a system library has the class of an Objective-C `@"a"`.
+      let constant = CFRunLoopMode.defaultMode.rawValue as NSString
+      kinds[ObjectIdentifier(exactType(of: constant))] = .leaf
     #else
       // An `NSArray` is not trusted here: reading it converts custom elements, which runs their
       // code and hides their type.
       kinds[ObjectIdentifier(String.self)] = .leaf
+      kinds[ObjectIdentifier(Substring.self)] = .leaf
     #endif
     return kinds
   }()
-
-  #if canImport(ObjectiveC)
-    /// Whether `type` comes from the libraries that define `NSArray` and `NSNumber`.
-    private static func isSystemClass(_ type: AnyClass) -> Bool {
-      guard let image = class_getImageName(type) else { return false }
-      return [NSArray.self, NSNumber.self].contains { (known: AnyClass) in
-        class_getImageName(known).map { strcmp($0, image) == 0 } ?? false
-      }
-    }
-  #endif
 }

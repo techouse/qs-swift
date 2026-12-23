@@ -123,6 +123,8 @@ struct StageECommaDagTests {
   #if !os(Linux)
     @Test("Darwin: clean NSMutableArray DAG stays linear at depth 40 and preserves root identity")
     func darwinCleanMutableDagDepth40() throws {
+      // Fails instead of hanging if nothing is reused.
+      try StageECommaReferenceTests.requireReuse(leaf: "x" as NSString) { [$0, $0] }
       // Depth 40 has 2^41 - 1 (~2.2 trillion) logical visits without memoisation.
       let dag = Self.makeMutableDag(depth: 40)
       let recorder = CounterBox()
