@@ -17,11 +17,14 @@ extension QsSwift.Utils {
     charset: String.Encoding = .utf8,
     format: Format = .rfc3986
   ) -> String {
-    if value is [Any]
-      || value is [AnyHashable: Any]
-      || value is OrderedDictionary<String, Any>
-      || value is OrderedDictionary<AnyHashable, Any>
-      || value is Undefined
+    // The container checks are costly casts, and a plain `String` passes none of them.
+    let isPlainString = value.map { type(of: $0) == String.self } ?? false
+    if !isPlainString,
+      value is [Any]
+        || value is [AnyHashable: Any]
+        || value is OrderedDictionary<String, Any>
+        || value is OrderedDictionary<AnyHashable, Any>
+        || value is Undefined
     {
       return ""
     }

@@ -164,7 +164,7 @@ extension Qs {
         // The comma format hands the encoder each element; the default encoder writes a
         // nested list as its joined text (`[["x", "y"], "z"]` → `x%2Cy,z`), like qs.
         if listFormat == .comma, !options.hasCustomEncoder, let list = value,
-          CommaList.isList(list) || CommaList.isMap(list)
+          type(of: list) != String.self, CommaList.isList(list) || CommaList.isMap(list)
         {
           let text = CommaList.joined(list) { item in
             guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }

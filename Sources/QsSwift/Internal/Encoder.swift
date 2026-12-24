@@ -302,6 +302,10 @@ internal enum Encoder {
           } else {
             let joined =
               elements.map { element -> String in
+                // A plain `String` is neither null nor optional. Its type tells that without a cast.
+                if type(of: element) == String.self, let enc = config.encoder {
+                  return enc(element, nil, nil)
+                }
                 if isNullish(element) { return "" }
                 let value = unwrapOptional(element) ?? element
                 if let enc = config.encoder { return enc(value, nil, nil) }
