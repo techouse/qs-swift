@@ -257,7 +257,6 @@ struct EncodeOrderedDictionaryTests {
     // Below the root both are written.
     #expect(try encode(["p": same]) == "p[1]=int&p[x]=mid&p[1]=string")
     #expect(try encode(["p": [same]]) == "p[0][1]=int&p[0][x]=mid&p[0][1]=string")
-
   }
 
   @Test("optional keys are all written")
@@ -309,6 +308,13 @@ struct EncodeOrderedDictionaryTests {
     // An `Optional` that the caller stored stays one, as in a plain dictionary.
     let stored: OrderedDictionary<AnyHashable, Any> = ["a": Optional(1) as Any]
     #expect(try encode(stored, options) == "a=Optional<Int>")
+  }
+
+  @Test("a nil value reaches a filter as nil")
+  func nilReachesFilter() throws {
+    let nulls: OrderedDictionary<String, String?> = ["n": nil]
+    let filter = FunctionFilter { key, value in key == "p[n]" ? "\(value == nil)" : value }
+    #expect(try encode(["p": nulls], EncodeOptions(encode: false, filter: filter)) == "p[n]=true")
   }
 
   @Test("a NaN key is written")
