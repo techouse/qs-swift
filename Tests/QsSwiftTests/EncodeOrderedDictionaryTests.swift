@@ -187,6 +187,23 @@ struct EncodeOrderedDictionaryTests {
     )
   }
 
+  @Test("one that a Foundation container hands back is written too")
+  func insideFoundationContainers() throws {
+    var any = OrderedDictionary<String, Any>()
+    any["z"] = "1"
+    any["a"] = "2"
+    for value in [typed as Any, any as Any] {
+      #expect(try encode(["p": [value] as NSArray]) == "p[0][z]=1&p[0][a]=2")
+      #expect(try encode(["p": ["q": value] as NSDictionary]) == "p[q][z]=1&p[q][a]=2")
+      #expect(try encode(["p": value] as NSDictionary) == "p[z]=1&p[a]=2")
+      #expect(try encode([value] as NSArray) == "0[z]=1&0[a]=2")
+      #expect(
+        try encode(["p": [value] as NSArray], EncodeOptions(listFormat: .comma, encode: false))
+          == "p=[object Object]"
+      )
+    }
+  }
+
   @Test("dictionaries inside one another")
   func nestedDictionaries() throws {
     let deep: OrderedDictionary<String, Typed> = ["o": typed, "b": ["y": "3"]]
@@ -255,13 +272,19 @@ struct EncodeOrderedDictionaryTests {
     #expect(try encode(["p": nans]) == "p[NaN]=b")
   }
 
-  @Test("the depth limit applies")
-  func depthLimit() throws {
+  @Test("the depth limit and cycle detection apply")
+  func depthAndCycles() throws {
     let deep: OrderedDictionary<String, Typed> = ["o": typed]
     #expect(throws: EncodeError.depthExceeded(maxDepth: 1)) {
       try encode(["p": deep], EncodeOptions(depth: 1))
     }
     #expect(try encode(["p": deep], EncodeOptions(encode: false, depth: 2)) == "p[o][z]=1&p[o][a]=2")
 
+    let inner = NSMutableDictionary()
+    let ordered: OrderedDictionary<String, NSMutableDictionary> = ["k": inner]
+    inner["back"] = ordered
+    #expect(throws: EncodeError.cyclicObject) { try encode(["p": ordered]) }
+    #expect(throws: EncodeError.cyclicObject) { try encode(ordered) }
+    #expect(throws: EncodeError.cyclicObject) { try encode(["p": inner], EncodeOptions()) }
   }
 }

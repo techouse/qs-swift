@@ -168,7 +168,8 @@ internal enum Utils {
         let urlString = nsURL.absoluteString ?? ""
         return skipNulls ? !urlString.isEmpty : true
       }
-      return true
+      // Foundation containers hand back a boxed Swift value, which `type(of:)` sees as a class.
+      return !isOrderedDictionary(value)
     }
 
     // Fast path for common native container shapes used by the encoder.
