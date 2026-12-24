@@ -569,6 +569,14 @@ internal enum Utils {
     return Set(types.map { ObjectIdentifier($0) })
   }()
 
+  /// Whether `value` is a Swift `String`, `Int`, `Double` or `Bool`, the usual list elements. None
+  /// is null, optional or a container, and comparing types tells that without a cast.
+  @inline(__always)
+  static func isSwiftScalar(_ value: Any) -> Bool {
+    let type = Swift.type(of: value)
+    return type == String.self || type == Int.self || type == Double.self || type == Bool.self
+  }
+
   /// Whether `value` is a plain value, so that no container check is needed. Its type tells that
   /// far more cheaply than a cast.
   @inline(__always)

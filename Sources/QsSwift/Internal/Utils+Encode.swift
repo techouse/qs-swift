@@ -17,9 +17,9 @@ extension QsSwift.Utils {
     charset: String.Encoding = .utf8,
     format: Format = .rfc3986
   ) -> String {
-    // The container checks are costly casts, and a plain `String` passes none of them.
-    let isPlainString = value.map { type(of: $0) == String.self } ?? false
-    if !isPlainString,
+    // The container checks are costly casts, and a Swift scalar passes none of them.
+    let isScalar = value.map(isSwiftScalar) ?? false
+    if !isScalar,
       value is [Any]
         || value is [AnyHashable: Any]
         || value is OrderedDictionary<String, Any>
