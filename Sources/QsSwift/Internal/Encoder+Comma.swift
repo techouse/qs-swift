@@ -16,7 +16,7 @@ internal enum CommaList {
 
   /// In comma mode a dictionary occupies one slot. Its keys are not serialized as subfields.
   static func isMap(_ value: Any) -> Bool {
-    if value is String { return false }  // The common element, ruled out cheaply.
+    if Utils.isPlainValue(value) { return false }  // The common elements, ruled out cheaply.
     return value is [AnyHashable: Any] || Utils.isOrderedDictionary(value)
   }
 

@@ -549,6 +549,25 @@ internal enum Utils {
 
   // MARK: - Ordered dictionaries
 
+  private static let plainTypes: Set<ObjectIdentifier> = {
+    let types: [Any.Type] = [
+      String.self, Int.self, Double.self, Bool.self, NSNull.self, Date.self, URL.self,
+      Float.self, Decimal.self, Int8.self, Int16.self, Int32.self, Int64.self,
+      UInt.self, UInt8.self, UInt16.self, UInt32.self, UInt64.self,
+    ]
+    return Set(types.map { ObjectIdentifier($0) })
+  }()
+
+  /// Whether `value` is a plain value, so that no container check is needed. Its type tells that
+  /// far more cheaply than a cast.
+  @inline(__always)
+  static func isPlainValue(_ value: Any) -> Bool {
+    let type = Swift.type(of: value)
+    if plainTypes.contains(ObjectIdentifier(type)) { return true }
+    // Strings and numbers out of a Foundation container.
+    return type is AnyClass && (value is String || value is NSNumber)
+  }
+
   /// Whether `value` is an `OrderedDictionary`, whatever its key and value types are.
   @inline(__always)
   static func isOrderedDictionary(_ value: Any) -> Bool {
@@ -559,7 +578,9 @@ internal enum Utils {
   /// order and under its own keys, so that keys with the same text stay apart. `nil` for
   /// anything else.
   static func otherOrderedDictionary(_ value: Any) -> OrderedDictionary<AnyHashable, Any>? {
-    guard Swift.type(of: value) != OrderedDictionary<String, Any>.self,
+    // Comparing types costs far less than the cast, so the common empty dictionary stops here.
+    let type = Swift.type(of: value)
+    guard type != [String: Any].self, type != OrderedDictionary<String, Any>.self,
       let dict = value as? any QsErasedOrderedDictionaryContainer
     else { return nil }
     var out = OrderedDictionary<AnyHashable, Any>(minimumCapacity: dict._qsCount)

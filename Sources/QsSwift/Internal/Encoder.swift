@@ -265,14 +265,9 @@ internal enum Encoder {
           continue
         }
 
-        // An `OrderedDictionary` with other key or value types is read through one form.
-        if let value = obj, let ordered = Utils.otherOrderedDictionary(value) {
-          obj = ordered
-        }
-
         var seqList = arrayize(obj)
         var commaEffectiveLength: Int?
-        let nextKeyState: EncodeKeyState
+        var nextKeyState: EncodeKeyState
 
         if config.isCommaListFormat, var elements = seqList {
           if config.commaCompactNulls {
@@ -316,9 +311,21 @@ internal enum Encoder {
             nextKeyState = .single(["value": joined])
           }
         } else if let iterableFilter = config.filter as? IterableFilter {
+          // The filter names the keys, so they must be readable before any is looked up.
+          if seqList == nil, let value = obj, let ordered = Utils.otherOrderedDictionary(value) {
+            obj = ordered
+          }
           nextKeyState = keyState(from: filterIterableKeys(iterableFilter.iterable))
         } else {
           nextKeyState = objectKeyState(for: obj, seqList: seqList, config: config, depth: frame.depth)
+          // No keys: perhaps an `OrderedDictionary` with other key or value types. It is read
+          // through one form. Asking here costs non-empty plain dictionaries nothing.
+          if case .none = nextKeyState, seqList == nil, let value = obj,
+            let ordered = Utils.otherOrderedDictionary(value)
+          {
+            obj = ordered
+            nextKeyState = objectKeyState(for: obj, seqList: nil, config: config, depth: frame.depth)
+          }
         }
 
         // Each key segment encodes its own literal dots (the top-level key in `Qs.encode`,
@@ -673,17 +680,17 @@ extension QsSwift.Encoder {
       // A `[String: Any?]` cast to `[String: Any]` boxes `nil`; unbox it to null.
       return (unwrapOptional(raw), false)
 
-    case let od as OrderedDictionary<AnyHashable, Any>:
-      guard let hashable = key as? AnyHashable, let raw = od[hashable] else {
-        return (nil, true)
-      }
-      return (unwrapOptional(raw), false)
-
     case let dict as [String: Any]:
       guard let keyString = key as? String else {
         return (nil, true)
       }
       guard let raw = dict[keyString] else {
+        return (nil, true)
+      }
+      return (unwrapOptional(raw), false)
+
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      guard let hashable = key as? AnyHashable, let raw = od[hashable] else {
         return (nil, true)
       }
       return (unwrapOptional(raw), false)
@@ -744,22 +751,6 @@ extension QsSwift.Encoder {
         return .many(result.map { $0 })
       }
 
-    case let od as OrderedDictionary<AnyHashable, Any>:
-      var keys = Array(od.keys)
-      if config.sort == nil, depth > 0 {
-        keys = partitionPrimitiveKeysFirst(keys, sortGroups: config.encoder != nil) { key in
-          isContainer(od[key])
-        }
-      }
-
-      // Filters and sorters see the key itself, as for a plain dictionary.
-      var result: [Any] = keys.map { $0.base }
-      if let sort = config.sort {
-        result = result.sorted { first, second in sort(first, second) < 0 }
-      }
-
-      return keyState(from: result)
-
     case let dict as [String: Any]:
       switch dict.count {
       case 0:
@@ -786,6 +777,22 @@ extension QsSwift.Encoder {
 
         return .many(result.map { $0 })
       }
+
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      var keys = Array(od.keys)
+      if config.sort == nil, depth > 0 {
+        keys = partitionPrimitiveKeysFirst(keys, sortGroups: config.encoder != nil) { key in
+          isContainer(od[key])
+        }
+      }
+
+      // Filters and sorters see the key itself, as for a plain dictionary.
+      var result: [Any] = keys.map { $0.base }
+      if let sort = config.sort {
+        result = result.sorted { first, second in sort(first, second) < 0 }
+      }
+
+      return keyState(from: result)
 
     case let nd as NSDictionary:
       switch nd.count {
@@ -918,8 +925,7 @@ extension QsSwift.Encoder {
   /// Checks if the value is a container (array, dictionary, etc.).
   @inline(__always)
   private static func isContainer(_ value: Any?) -> Bool {
-    // The common plain values first: the checks below cost far more than this one.
-    if value is String || value is Int { return false }
+    if let value, Utils.isPlainValue(value) { return false }
     if value is [Any] || value is NSArray { return true }
     if value is [String: Any] || value is NSDictionary { return true }
     if let value, Utils.isOrderedDictionary(value) { return true }
