@@ -260,6 +260,26 @@ struct EncodeOrderedDictionaryTests {
 
   }
 
+  @Test("optional keys are all written")
+  func optionalKeys() throws {
+    let optional: OrderedDictionary<String?, String> = ["z": "1", nil: "2", "a": "3"]
+    #expect(try encode(optional) == "z=1&nil=2&a=3")
+    #expect(try encode(["p": optional]) == "p[z]=1&p[nil]=2&p[a]=3")
+    #expect(try encode(["p": [optional] as NSArray]) == "p[0][z]=1&p[0][nil]=2&p[0][a]=3")
+    // The sorter gets the optional itself, described as `Optional("z")`.
+    #expect(
+      try encode(["p": optional], EncodeOptions(encode: false, sort: Self.descending))
+        == "p[nil]=2&p[z]=1&p[a]=3"
+    )
+    // An optional key and its plain form are two keys with the same text.
+    let both: OrderedDictionary<AnyHashable, String> = [AnyHashable(Optional("z")): "1", "z": "2"]
+    #expect(try encode(["p": both]) == "p[z]=1&p[z]=2")
+    let numbers: OrderedDictionary<Int?, String> = [1: "a", nil: "b"]
+    #expect(try encode(["p": numbers]) == "p[1]=a&p[nil]=b")
+    let flags: OrderedDictionary<Bool, String> = [true: "1", false: "0"]
+    #expect(try encode(["p": flags]) == "p[true]=1&p[false]=0")
+  }
+
   @Test("a NaN key is written")
   func nanKey() throws {
     var nans = OrderedDictionary<Double, String>()

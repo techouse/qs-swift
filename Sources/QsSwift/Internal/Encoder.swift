@@ -403,6 +403,11 @@ internal enum Encoder {
         } else if let number = JsNumber.string(for: key) {
           // Before the Int cast, which an integral floating-point NSNumber would also pass.
           rawKey = number
+        } else if type(of: key) == AnyHashable.self,
+          frame.object is OrderedDictionary<AnyHashable, Any>
+        {
+          // Before the Int cast, which would turn a `Bool` inside an `AnyHashable` into a number.
+          rawKey = JsNumber.describe(key)
         } else if let intKey = key as? Int {
           rawKey = String(intKey)
         } else {
@@ -786,13 +791,13 @@ extension QsSwift.Encoder {
         }
       }
 
-      // Filters and sorters see the key itself, as for a plain dictionary.
-      var result: [Any] = keys.map { $0.base }
+      // Sorters see the key itself, as for a plain dictionary. The lookup needs the
+      // `AnyHashable`: an `Optional` key does not survive a trip through its `base`.
       if let sort = config.sort {
-        result = result.sorted { first, second in sort(first, second) < 0 }
+        keys.sort { first, second in sort(first.base, second.base) < 0 }
       }
 
-      return keyState(from: result)
+      return keyState(from: keys)
 
     case let nd as NSDictionary:
       switch nd.count {
