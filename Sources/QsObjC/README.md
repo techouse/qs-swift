@@ -259,7 +259,9 @@ not the bridge's input-conversion pass or total input size.
     - `QsDecodeErrorCodeUnsupportedCharset` (`7`)
 
 The bridge adjusts an unsupported charset, a `parameterLimit` below 1 and `decodeDotInKeys` without `allowDots`
-before it calls the library, so it never reports decode codes `1`, `6` and `7` or encode code `3`.
+before it calls the library, so it never reports decode codes `6` and `7` or encode code `3`. From the bridge, decode
+code `1` (`QsDecodeErrorCodeParameterLimitNotPositive`) means that the input is not a string or a dictionary (an
+`NSArray` or an `NSNumber`, for example), not that a limit is wrong.
 
 ```objc
 NSError *err = nil;
