@@ -280,6 +280,20 @@ struct EncodeOrderedDictionaryTests {
     #expect(try encode(["p": flags]) == "p[true]=1&p[false]=0")
   }
 
+  @Test("one inside an AnyHashable is written too")
+  func insideAnyHashable() throws {
+    let any: OrderedDictionary<String, AnyHashable> = ["z": "1", "a": "2"]
+    for value in [typed as AnyHashable, any as AnyHashable] {
+      #expect(try encode(["p": value] as [String: AnyHashable]) == "p[z]=1&p[a]=2")
+      #expect(try encode(["p": [value]] as [String: [AnyHashable]]) == "p[0][z]=1&p[0][a]=2")
+      #expect(try encode([value]) == "0[z]=1&0[a]=2")
+      #expect(
+        try encode(["p": value] as [String: AnyHashable], EncodeOptions(encode: false, skipNulls: true))
+          == "p[z]=1&p[a]=2"
+      )
+    }
+  }
+
   @Test("a NaN key is written")
   func nanKey() throws {
     var nans = OrderedDictionary<Double, String>()

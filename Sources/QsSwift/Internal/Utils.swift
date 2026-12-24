@@ -188,7 +188,8 @@ internal enum Utils {
       return false
     }
 
-    return true
+    // An `AnyHashable` hides the type of what it holds from the check above.
+    return !(Swift.type(of: value) == AnyHashable.self && isOrderedDictionary(value))
   }
 
   @inline(__always)
