@@ -28,6 +28,9 @@ private protocol QsErasedDictionaryContainer {
   func _qsFirstEntry() -> (key: AnyHashable, value: Any?)?
 }
 
+// Tells an `OrderedDictionary` apart from the other type-erased dictionaries.
+private protocol QsErasedOrderedDictionaryContainer: QsErasedDictionaryContainer {}
+
 private protocol QsErasedArrayContainer {
   var _qsCount: Int { get }
   func _qsForEachElement(_ body: (Int, Any?) -> Void)
@@ -66,6 +69,8 @@ extension OrderedDictionary: QsErasedDictionaryContainer where Key: Hashable {
     return nil
   }
 }
+
+extension OrderedDictionary: QsErasedOrderedDictionaryContainer where Key: Hashable {}
 
 extension Array: QsErasedArrayContainer {
   fileprivate var _qsCount: Int { count }
@@ -539,6 +544,29 @@ internal enum Utils {
       .foundationDictionary, .genericDictionary, nil:
       return nil
     }
+  }
+
+  // MARK: - Ordered dictionaries
+
+  /// Whether `value` is an `OrderedDictionary`, whatever its key and value types are.
+  @inline(__always)
+  static func isOrderedDictionary(_ value: Any) -> Bool {
+    value is any QsErasedOrderedDictionaryContainer
+  }
+
+  /// The entries of an `OrderedDictionary` other than `OrderedDictionary<String, Any>`, in its
+  /// order and under its own keys, so that keys with the same text stay apart. `nil` for
+  /// anything else.
+  static func otherOrderedDictionary(_ value: Any) -> OrderedDictionary<AnyHashable, Any>? {
+    guard Swift.type(of: value) != OrderedDictionary<String, Any>.self,
+      let dict = value as? any QsErasedOrderedDictionaryContainer
+    else { return nil }
+    var out = OrderedDictionary<AnyHashable, Any>(minimumCapacity: dict._qsCount)
+    dict._qsForEachEntry { key, child in
+      // A `NaN` key does not equal itself and could not be looked up again, so it becomes text.
+      out.updateValue(child as Any, forKey: key == key ? key : JsNumber.describe(key))
+    }
+    return out
   }
 
   // MARK: - Is Empty Check

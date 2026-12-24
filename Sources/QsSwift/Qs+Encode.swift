@@ -61,19 +61,9 @@ extension Qs {
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)  // preserves insertion order
 
-    } else if let odNS = data as? OrderedDictionary<NSString, Any> {
-      // Preserve insertion order, normalize keys to Swift String
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(odNS.count)
-      for (key, value) in odNS { od[String(key)] = value }
-      obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
-      objKeys = Array(od.keys)
-
-    } else if let odAH = data as? OrderedDictionary<AnyHashable, Any> {
-      // Preserve insertion order, normalize heterogeneous keys
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(odAH.count)
-      for (key, value) in odAH { od[JsNumber.describe(key)] = value }
+    } else if let other = Utils.otherOrderedDictionary(data) {
+      // Every other `OrderedDictionary`: preserve insertion order, keys become text
+      let od = textKeyed(other)
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -122,6 +112,10 @@ extension Qs {
       } else if let ordered = filtered as? OrderedDictionary<String, Any> {
         obj = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.value) })
         objKeys = Array(ordered.keys)
+      } else if let other = filtered.flatMap(Utils.otherOrderedDictionary) {
+        let od = textKeyed(other)
+        obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
+        objKeys = Array(od.keys)
       } else if let array = filtered as? [Any] {
         var od = OrderedDictionary<String, Any>()
         for (index, element) in array.enumerated() { od[String(index)] = element }
@@ -267,6 +261,16 @@ extension Qs {
 
     out.append(joined)
 
+    return out
+  }
+
+  /// Keys as text. Of two keys with the same text the last wins, in the place of the first.
+  private static func textKeyed(
+    _ dictionary: OrderedDictionary<AnyHashable, Any>
+  ) -> OrderedDictionary<String, Any> {
+    var out = OrderedDictionary<String, Any>()
+    out.reserveCapacity(dictionary.count)
+    for (key, value) in dictionary { out[JsNumber.describe(key)] = value }
     return out
   }
 }

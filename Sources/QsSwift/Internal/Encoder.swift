@@ -265,6 +265,11 @@ internal enum Encoder {
           continue
         }
 
+        // An `OrderedDictionary` with other key or value types is read through one form.
+        if let value = obj, let ordered = Utils.otherOrderedDictionary(value) {
+          obj = ordered
+        }
+
         var seqList = arrayize(obj)
         var commaEffectiveLength: Int?
         let nextKeyState: EncodeKeyState
@@ -668,6 +673,12 @@ extension QsSwift.Encoder {
       // A `[String: Any?]` cast to `[String: Any]` boxes `nil`; unbox it to null.
       return (unwrapOptional(raw), false)
 
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      guard let hashable = key as? AnyHashable, let raw = od[hashable] else {
+        return (nil, true)
+      }
+      return (unwrapOptional(raw), false)
+
     case let dict as [String: Any]:
       guard let keyString = key as? String else {
         return (nil, true)
@@ -732,6 +743,22 @@ extension QsSwift.Encoder {
 
         return .many(result.map { $0 })
       }
+
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      var keys = Array(od.keys)
+      if config.sort == nil, depth > 0 {
+        keys = partitionPrimitiveKeysFirst(keys, sortGroups: config.encoder != nil) { key in
+          isContainer(od[key])
+        }
+      }
+
+      // Filters and sorters see the key itself, as for a plain dictionary.
+      var result: [Any] = keys.map { $0.base }
+      if let sort = config.sort {
+        result = result.sorted { first, second in sort(first, second) < 0 }
+      }
+
+      return keyState(from: result)
 
     case let dict as [String: Any]:
       switch dict.count {
@@ -891,9 +918,11 @@ extension QsSwift.Encoder {
   /// Checks if the value is a container (array, dictionary, etc.).
   @inline(__always)
   private static func isContainer(_ value: Any?) -> Bool {
+    // The common plain values first: the checks below cost far more than this one.
+    if value is String || value is Int { return false }
     if value is [Any] || value is NSArray { return true }
     if value is [String: Any] || value is NSDictionary { return true }
-    if value is OrderedDictionary<String, Any> { return true }
+    if let value, Utils.isOrderedDictionary(value) { return true }
     return false
   }
 
