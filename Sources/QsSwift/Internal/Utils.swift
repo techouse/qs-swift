@@ -29,7 +29,11 @@ private protocol QsErasedDictionaryContainer {
 }
 
 // Tells an `OrderedDictionary` apart from the other type-erased dictionaries.
-private protocol QsErasedOrderedDictionaryContainer: QsErasedDictionaryContainer {}
+private protocol QsErasedOrderedDictionaryContainer: QsErasedDictionaryContainer {
+  /// The entries as they are stored. A present value is not put into a new `Optional`, which a
+  /// filter could see, and an `Optional` that the caller stored stays one.
+  func _qsForEachStoredEntry(_ body: (AnyHashable, Any) -> Void)
+}
 
 private protocol QsErasedArrayContainer {
   var _qsCount: Int { get }
@@ -70,7 +74,13 @@ extension OrderedDictionary: QsErasedDictionaryContainer where Key: Hashable {
   }
 }
 
-extension OrderedDictionary: QsErasedOrderedDictionaryContainer where Key: Hashable {}
+extension OrderedDictionary: QsErasedOrderedDictionaryContainer where Key: Hashable {
+  fileprivate func _qsForEachStoredEntry(_ body: (AnyHashable, Any) -> Void) {
+    for (key, value) in self {
+      body(AnyHashable(key), value)
+    }
+  }
+}
 
 extension Array: QsErasedArrayContainer {
   fileprivate var _qsCount: Int { count }
@@ -585,9 +595,9 @@ internal enum Utils {
       let dict = value as? any QsErasedOrderedDictionaryContainer
     else { return nil }
     var out = OrderedDictionary<AnyHashable, Any>(minimumCapacity: dict._qsCount)
-    dict._qsForEachEntry { key, child in
+    dict._qsForEachStoredEntry { key, value in
       // A `NaN` key does not equal itself and could not be looked up again, so it becomes text.
-      out.updateValue(child as Any, forKey: key == key ? key : JsNumber.describe(key))
+      out.updateValue(value, forKey: key == key ? key : JsNumber.describe(key))
     }
     return out
   }

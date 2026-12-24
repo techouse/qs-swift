@@ -294,6 +294,23 @@ struct EncodeOrderedDictionaryTests {
     }
   }
 
+  @Test("a function filter at the root sees the values themselves")
+  func functionFilterSeesPlainValues() throws {
+    let types = FunctionFilter { key, value in
+      guard key.isEmpty, let root = value as? [String: Any] else { return value }
+      return root.mapValues { String(describing: type(of: $0)) }
+    }
+    let options = EncodeOptions(encode: false, filter: types)
+    let foundation: OrderedDictionary<NSString, Any> = ["a": 1]
+    let mixed: OrderedDictionary<AnyHashable, Any> = ["a": 1]
+    #expect(try encode(foundation, options) == "a=Int")
+    #expect(try encode(mixed, options) == "a=Int")
+    #expect(try encode(["a": 1] as OrderedDictionary<String, Int>, options) == "a=Int")
+    // An `Optional` that the caller stored stays one, as in a plain dictionary.
+    let stored: OrderedDictionary<AnyHashable, Any> = ["a": Optional(1) as Any]
+    #expect(try encode(stored, options) == "a=Optional<Int>")
+  }
+
   @Test("a NaN key is written")
   func nanKey() throws {
     var nans = OrderedDictionary<Double, String>()
