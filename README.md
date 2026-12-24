@@ -152,8 +152,8 @@ try Qs.decode("a=b;c=d", options: .init(delimiter: delim))
 // ["a": "b", "c": "d"]
 ```
 
-A `StringDelimiter` that contains `%5B` or `%5D` splits the query where that text occurs; Node `qs` never finds it,
-because it turns these escapes into brackets first.
+A delimiter, string or regex, that looks for `%5B` or `%5D` splits the query where it matches the text as written; Node
+`qs` never finds it, because it turns these escapes into brackets first. A string delimiter compares letter case.
 
 ### Dot notation & “decode dots in keys”
 
@@ -489,8 +489,8 @@ try Qs.encode(
 
 Neither `dateSerializer` nor a custom `encoder` should change the value being encoded. Swift arrays and dictionaries are
 values, so only a reference type such as `NSMutableArray` or `NSMutableDictionary` can be changed this way. `QsSwift`
-copies the elements of a list and the keys of a dictionary when it reaches them, so a change may or may not show in the
-output.
+copies the elements of a list and the keys of a dictionary when it reaches them (for the outermost dictionary also the
+values), so a change may or may not show in the output.
 
 ### Data
 
