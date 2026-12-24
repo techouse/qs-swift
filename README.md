@@ -723,6 +723,8 @@ If you simply want to drop keys when a value is not present, prefer `Undefined()
 - If `options.sort != nil`, that comparator decides order.
 - If `options.sort == nil` and `options.encode == false`, key order follows **input traversal** (use `OrderedDictionary`
   for stability).
+- An `OrderedDictionary` of any key and value type keeps its order this way, at any depth. Below the top level, its plain
+  values come before its dictionaries and lists. With `encode: true` and no `sort`, its keys are sorted.
 - Arrays always preserve input order.
 
 ---

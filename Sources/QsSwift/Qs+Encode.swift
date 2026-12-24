@@ -6,7 +6,8 @@ extension Qs {
   /// Encode a Dictionary- or Array-like value into a query string.
   ///
   /// Accepts:
-  /// - `[String: Any]` or `OrderedDictionary<String, Any>`
+  /// - `[String: Any]`, or an `OrderedDictionary` of any key and value type. Keys that are not
+  ///   `String` are written as text.
   /// - `[Any]` (becomes `["0": v0, "1": v1, ...]`)
   ///
   /// Behavior highlights:
@@ -24,7 +25,8 @@ extension Qs {
   /// Ordering rules:
   /// - If `options.sort != nil`, that sorter decides order everywhere.
   /// - If `options.sort == nil` **and** `options.encode == false`, key order follows the input
-  ///   container’s traversal order (e.g., `OrderedDictionary` preserves insertion order).
+  ///   container’s traversal order (e.g., `OrderedDictionary` preserves insertion order). Below the
+  ///   top level, the plain values of an `OrderedDictionary` come before its dictionaries and lists.
   /// - If `options.sort == nil` **and** `options.encode == true`, a deterministic default is applied
   ///   at the top level: non-empty keys sorted A→Z with empty keys (`""`) moved to the end.
   /// - Arrays preserve input order in all list formats.
