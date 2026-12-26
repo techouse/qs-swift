@@ -193,6 +193,8 @@ d.parameterLimit = 1000;                // must be > 0 (defensive cap on number 
 // A negative limit makes limit-enforced list construction/merges overflow or throw;
 // allowEmptyLists can still preserve parser-recognized empty lists by bypassing that enforcement.
 // Each comma group in a[]= counts as one outer element; strict mode also limits its inner count.
+// A soft-overflow dictionary returned by an earlier decode is an ordinary dictionary on reuse
+// (counted as one item toward listLimit), and repeated mutable containers are copied per occurrence.
 d.listLimit      = 20;
 d.depth          = 5;                   // maximum bracket nesting (≥ 0)
 

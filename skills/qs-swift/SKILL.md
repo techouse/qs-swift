@@ -290,6 +290,10 @@ Use these options with `Qs.decode(query, options: .init(...))`:
   dictionary. A negative limit treats every list construction or merge that
   reaches limit enforcement as exceeded. With `allowEmptyLists`, a
   parser-recognized empty list can bypass that enforcement and remain a list.
+  A soft-overflow dictionary returned by an earlier decode loses its overflow
+  mark and counts as one item on reuse (also with `throwOnLimitExceeded: true`);
+  repeated mutable containers are copied separately for each key or value
+  rather than shared across the decode.
 - Comma-separated values such as `a=b,c`: `comma: true`. With strict limit
   handling, an oversized flat comma value throws before its values reach a
   custom decoder.

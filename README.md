@@ -300,6 +300,14 @@ elements at successive indices. Bracket-push groups spread only their outer wrap
 `comma: true, listLimit: 2`, `a[]=1&a[]=2&a[]=3&a[]=4,5` becomes
 `["a": ["0": "1", "1": "2", "2": "3", "3": ["4", "5"]]]`. Incoming dictionaries remain single values.
 
+A dictionary made by soft list overflow is an ordinary dictionary once `Qs.decode` returns it. If a custom
+`decoder` hands it to a later decode, `a=x&a=B` keeps it as one item of the list and counts it as one item
+toward `listLimit`, also with `throwOnLimitExceeded: true` (structured input treats it the same way). Node `qs`
+remembers the overflow and appends its entries instead. Likewise, when a custom `decoder` or structured input
+supplies the same mutable reference container (such as `NSMutableArray` or `NSMutableDictionary`) in multiple
+keys or values, `QsSwift` copies it separately for each occurrence rather than sharing one copy across the
+decode as Node `qs` does.
+
 ---
 
 ## Encoding
