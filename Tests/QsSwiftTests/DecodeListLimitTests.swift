@@ -143,4 +143,88 @@ struct DecodeListLimitTests {
     // Decision D10: map-owned "length" keys are not duck-typed array lengths.
     #expect(deepEqual(try decoded(["0[]": [["length": 1]]], strict1), ["0": [["length": 1]]]))
   }
+
+  // MARK: - Empty parts between consecutive delimiters
+
+  @Test("empty parts without '=' do not accumulate or throw listLimitExceeded")
+  func emptyPartsWithoutEqualsDoNotTriggerListLimit() throws {
+    let strict0 = DecodeOptions(listLimit: 0, throwOnLimitExceeded: true)
+    let strictNeg = DecodeOptions(listLimit: -1, throwOnLimitExceeded: true)
+    let strict1 = DecodeOptions(listLimit: 1, throwOnLimitExceeded: true)
+
+    #expect(try decoded("&&", strict0).isEmpty)
+    #expect(try decoded("&&", strictNeg).isEmpty)
+    #expect(deepEqual(try decoded("a=1&&", strict0), ["a": "1"]))
+    #expect(deepEqual(try decoded("a[]=1&&", strict1), ["a": ["1"]]))
+    #expect(try decoded("&&", strict0.copy(strictNullHandling: true)).isEmpty)
+    #expect(
+      deepEqual(
+        try decoded(
+          "utf8=invalid&&",
+          DecodeOptions(allowDots: true, listLimit: 0, comma: true, throwOnLimitExceeded: true)
+        ),
+        ["utf8": "invalid"]
+      )
+    )
+    #expect(
+      try decoded(
+        "===",
+        DecodeOptions(listLimit: 2, delimiter: StringDelimiter("="), throwOnLimitExceeded: true)
+      ).isEmpty
+    )
+    #expect(
+      try decoded(
+        ";;",
+        DecodeOptions(listLimit: 0, delimiter: StringDelimiter(";"), throwOnLimitExceeded: true)
+      ).isEmpty
+    )
+    #expect(try decoded("=x&&", strict0).isEmpty)
+    #expect(try decoded("&=x&", strict0).isEmpty)
+
+    // Custom decoder returning "" for a key-only part is skipped too (matches qs lib/parse.js).
+    let emptyKeyDecoder = DecodeOptions(
+      decoder: { token, _, kind in kind == .key ? "" : token },
+      listLimit: 0,
+      throwOnLimitExceeded: true
+    )
+    #expect(try decoded("a&b", emptyKeyDecoder).isEmpty)
+
+    // Custom decoder mapping empty parts to a non-empty key still combines and checks listLimit.
+    let namedKeyDecoder = DecodeOptions(
+      decoder: { token, _, kind in kind == .key ? "k" : token },
+      listLimit: 0,
+      throwOnLimitExceeded: true
+    )
+    #expect(throws: DecodeError.listLimitExceeded(limit: 0)) {
+      _ = try Qs.decode("&&", options: namedKeyDecoder)
+    }
+    #expect(
+      deepEqual(
+        try decoded("&&", namedKeyDecoder.copy(listLimit: 20, throwOnLimitExceeded: false)),
+        ["k": ["", "", ""]]
+      )
+    )
+
+    // Empty parts still count toward parameterLimit, just like Node qs.
+    #expect(throws: DecodeError.parameterLimitExceeded(limit: 2)) {
+      _ = try Qs.decode("&&", options: DecodeOptions(parameterLimit: 2, throwOnLimitExceeded: true))
+    }
+    #expect(
+      try decoded("&&", DecodeOptions(parameterLimit: 3, throwOnLimitExceeded: true)).isEmpty
+    )
+    #expect(throws: DecodeError.parameterLimitExceeded(limit: 2)) {
+      _ = try Qs.decode("a=1&&", options: DecodeOptions(parameterLimit: 2, throwOnLimitExceeded: true))
+    }
+    #expect(
+      deepEqual(
+        try decoded("a=1&&", DecodeOptions(parameterLimit: 3, throwOnLimitExceeded: true)),
+        ["a": "1"]
+      )
+    )
+
+    // Empty keys WITH '=' still combine and enforce listLimit (matching Node qs).
+    #expect(throws: DecodeError.listLimitExceeded(limit: 0)) {
+      _ = try Qs.decode("=x&=y", options: strict0)
+    }
+  }
 }

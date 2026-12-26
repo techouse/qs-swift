@@ -290,6 +290,21 @@ struct DecodeFastPathTests {
     let stripped = try #require(strippedEmptyKey)
     #expect(stripped[""] == nil)
     #expect(stripped["a"] as? String == "1")
+
+    let strict0 = DecodeOptions(listLimit: 0, throwOnLimitExceeded: true)
+    let emptyParts = try #require(try Decoder.decodeFlatQueryStringFast("&&", options: strict0))
+    #expect(emptyParts.isEmpty)
+
+    let trailingEmptyParts = try #require(
+      try Decoder.decodeFlatQueryStringFast("a=1&&", options: strict0)
+    )
+    #expect(trailingEmptyParts["a"] as? String == "1")
+    #expect(trailingEmptyParts.count == 1)
+
+    let emptyKeyWithTrailing = try #require(
+      try Decoder.decodeFlatQueryStringFast("=x&&", options: strict0)
+    )
+    #expect(emptyKeyWithTrailing.isEmpty)
   }
 
   @Test("flat fast kernel returns concrete comma lists on throwing success")

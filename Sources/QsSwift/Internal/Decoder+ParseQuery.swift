@@ -114,7 +114,10 @@ extension QsSwift.Decoder {
       var value: Any
 
       if pos == nil {
-        guard let decodedKey = decodeQueryKey(part, options: options, charset: charset) else {
+        guard
+          let decodedKey = decodeQueryKey(part, options: options, charset: charset),
+          !decodedKey.isEmpty
+        else {
           continue
         }
         key = canonicalDotEscapes(decodedKey, options: options)
@@ -491,6 +494,9 @@ extension QsSwift.Decoder {
     charset: String.Encoding,
     obj: inout [String: Any]
   ) throws -> Bool {
+    // Bare empty parts (e.g. "&&") are ignored after parameterLimit counting, matching qs.
+    if tokenRange.isEmpty { return true }
+
     let splitOffset = splitPosition(in: bytes, range: tokenRange)
     let keyRange: Range<Int> = {
       guard splitOffset >= 0 else { return tokenRange }
