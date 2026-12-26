@@ -22,8 +22,11 @@ internal enum DecodeInput {
   /// cyclic containers describe their cycle-cut copy (`NSNull` at the back-reference).
   @usableFromInline
   internal static func keyText(from raw: Any) -> String {
-    if let string = raw as? String { return string }
+    if Swift.type(of: raw) == String.self, let string = raw as? String { return string }
     if Utils.isPlainValue(raw) { return String(describing: raw) }
+    guard containsCycle(in: raw) else {
+      return String(describing: raw)
+    }
     var cutCycle = false
     let converted = value(from: raw, cutCycle: &cutCycle)
     if cutCycle {
@@ -99,6 +102,50 @@ internal enum DecodeInput {
     }
 
     return root
+  }
+
+  private enum CycleStep {
+    case visit(Any)
+    case exit(ObjectIdentifier)
+  }
+
+  /// Iterative, read-only cycle-presence check over container identities and child values.
+  /// Never stringifies dictionary keys and allocates no temporary `DecodeMap`/`DecodeList` nodes.
+  private static func containsCycle(in raw: Any) -> Bool {
+    var stack: [CycleStep] = [.visit(raw)]
+    var active: Set<ObjectIdentifier> = []
+    var cleared: Set<ObjectIdentifier> = []
+
+    @inline(__always)
+    func pushChild(_ child: Any?) {
+      guard let unwrapped = Utils.eraseOptionalLike(child) else { return }
+      if Utils.isPlainValue(unwrapped) { return }
+      stack.append(.visit(unwrapped))
+    }
+
+    while let step = stack.popLast() {
+      switch step {
+      case .exit(let id):
+        active.remove(id)
+        cleared.insert(id)
+
+      case .visit(let current):
+        guard let unwrapped = Utils.eraseOptionalLike(current) else { continue }
+        if Utils.isPlainValue(unwrapped) { continue }
+        if unwrapped is DecodeList || unwrapped is DecodeMap { continue }
+
+        if let id = foundationContainerID(unwrapped) {
+          if active.contains(id) { return true }
+          if cleared.contains(id) { continue }
+          active.insert(id)
+          stack.append(.exit(id))
+        }
+
+        Utils.forEachExactContainerChildValue(unwrapped, pushChild)
+      }
+    }
+
+    return false
   }
 
   private enum Task {

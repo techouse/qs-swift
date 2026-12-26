@@ -306,7 +306,7 @@ public struct DecodeOptions: @unchecked Sendable {
   @inlinable
   public func decodeKey(_ value: String?, charset: String.Encoding? = nil) -> String? {
     guard let out = decode(value, charset ?? self.charset, .key) else { return nil }
-    if let string = out as? String { return string }
+    if Swift.type(of: out) == String.self, let string = out as? String { return string }
     return DecodeInput.keyText(from: out)
   }
 

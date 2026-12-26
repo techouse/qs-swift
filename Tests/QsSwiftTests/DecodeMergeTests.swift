@@ -1,4 +1,5 @@
 import Foundation
+import OrderedCollections
 
 @testable import QsSwift
 
@@ -239,5 +240,137 @@ struct DecodeMergeTests {
       }
       #expect(cursor as? String == expectedLeaf)
     }
+  }
+
+  @Test("decode - boxed optionals and NSString returned by key decoders keep String(describing:) semantics")
+  func boxedOptionalAndNSStringKeyDecoderSemantics() throws {
+    let boxedEmpty: Any = Optional<String>.some("") as Any
+    let boxedNonEmpty: Any = Optional<String>.some("abc") as Any
+    let doublyWrapped: Any = Optional<Optional<String>>.some(.some("hi")) as Any
+    let boxedNone: Any = Optional<String>.none as Any
+
+    let expectedBoxedEmpty = String(describing: boxedEmpty)
+    let expectedBoxedNonEmpty = String(describing: boxedNonEmpty)
+    let expectedDoublyWrapped = String(describing: doublyWrapped)
+    let expectedBoxedNone = String(describing: boxedNone)
+    let expectedBoxedNSString = String(
+      describing: Optional<NSString>.some(NSString(string: "abc")) as Any
+    )
+    let expectedPlainNSString = String(describing: NSString(string: "abc") as Any)
+
+    #expect(expectedBoxedEmpty == "Optional(\"\")")
+    #expect(expectedBoxedNonEmpty == "Optional(\"abc\")")
+    #expect(expectedDoublyWrapped == "Optional(Optional(\"hi\"))")
+    #expect(expectedBoxedNone == "nil")
+
+    // ScalarDecoder (decoder:)
+    let boxedEmptyOpts = DecodeOptions(decoder: { token, _, kind in
+      if kind == .key { return Optional<String>.some("") as Any }
+      return token
+    })
+    #expect(boxedEmptyOpts.decodeKey("a") == expectedBoxedEmpty)
+    let endToEnd = try Qs.decode("a=1&b=2", options: boxedEmptyOpts)
+    #expect(endToEnd[expectedBoxedEmpty] as? [String] == ["1", "2"])
+
+    let boxedNonEmptyOpts = DecodeOptions(decoder: { _, _, _ in
+      Optional<String>.some("abc") as Any
+    })
+    #expect(boxedNonEmptyOpts.decodeKey("a") == expectedBoxedNonEmpty)
+
+    let doublyWrappedOpts = DecodeOptions(decoder: { _, _, _ in
+      Optional<Optional<String>>.some(.some("hi")) as Any
+    })
+    #expect(doublyWrappedOpts.decodeKey("a") == expectedDoublyWrapped)
+
+    let boxedNSStringOpts = DecodeOptions(decoder: { _, _, _ in
+      Optional<NSString>.some(NSString(string: "abc")) as Any
+    })
+    #expect(boxedNSStringOpts.decodeKey("a") == expectedBoxedNSString)
+
+    let plainNSStringOpts = DecodeOptions(decoder: { _, _, _ in
+      NSString(string: "abc")
+    })
+    #expect(plainNSStringOpts.decodeKey("a") == expectedPlainNSString)
+
+    let boxedNoneOpts = DecodeOptions(decoder: { _, _, _ in
+      Optional<String>.none as Any
+    })
+    #expect(boxedNoneOpts.decodeKey("a") == expectedBoxedNone)
+
+    let actualNilOpts = DecodeOptions(decoder: { _, _, _ in nil })
+    #expect(actualNilOpts.decodeKey("a") == nil)
+
+    // LegacyDecoder (legacyDecoder:) — inferred closure type, no deprecated typealias.
+    let legacyBoxedEmptyOpts = DecodeOptions(legacyDecoder: { _, _ in
+      Optional<String>.some("") as Any
+    })
+    #expect(legacyBoxedEmptyOpts.decodeKey("a") == expectedBoxedEmpty)
+    let legacyEndToEnd = try Qs.decode("a=1&b=2", options: legacyBoxedEmptyOpts)
+    #expect(legacyEndToEnd[expectedBoxedEmpty] as? [String] == ["1", "2"])
+
+    let legacyBoxedNonEmptyOpts = DecodeOptions(legacyDecoder: { _, _ in
+      Optional<String>.some("abc") as Any
+    })
+    #expect(legacyBoxedNonEmptyOpts.decodeKey("a") == expectedBoxedNonEmpty)
+
+    let legacyDoublyWrappedOpts = DecodeOptions(legacyDecoder: { _, _ in
+      Optional<Optional<String>>.some(.some("hi")) as Any
+    })
+    #expect(legacyDoublyWrappedOpts.decodeKey("a") == expectedDoublyWrapped)
+
+    let legacyBoxedNSStringOpts = DecodeOptions(legacyDecoder: { _, _ in
+      Optional<NSString>.some(NSString(string: "abc")) as Any
+    })
+    #expect(legacyBoxedNSStringOpts.decodeKey("a") == expectedBoxedNSString)
+
+    let legacyPlainNSStringOpts = DecodeOptions(legacyDecoder: { _, _ in
+      NSString(string: "abc")
+    })
+    #expect(legacyPlainNSStringOpts.decodeKey("a") == expectedPlainNSString)
+  }
+
+  @Test("decode - non-cyclic custom dictionary key description is invoked only once")
+  func nonCyclicCustomDictionaryKeyDescribedOnce() {
+    final class CountingKey: Hashable, CustomStringConvertible, @unchecked Sendable {
+      static func == (lhs: CountingKey, rhs: CountingKey) -> Bool { lhs === rhs }
+      func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+      private(set) var calls = 0
+      var description: String {
+        calls += 1
+        return "k\(calls)"
+      }
+    }
+
+    let key = CountingKey()
+    let options = DecodeOptions(decoder: { _, _, _ in [key: 1] })
+    #expect(options.decodeKey("x") == "[k1: 1]")
+    #expect(key.calls == 1)
+
+    let anyHashableKey = CountingKey()
+    let anyHashableOptions = DecodeOptions(decoder: { _, _, _ in
+      [AnyHashable(anyHashableKey): 1] as [AnyHashable: Any]
+    })
+    #expect(anyHashableOptions.decodeKey("x") == "[AnyHashable(k1): 1]")
+    #expect(anyHashableKey.calls == 1)
+
+    let orderedKey = CountingKey()
+    let orderedOptions = DecodeOptions(decoder: { _, _, _ in
+      OrderedDictionary<CountingKey, Int>(uniqueKeysWithValues: [(orderedKey, 1)])
+    })
+    #expect(orderedOptions.decodeKey("x") == "[k1: 1]")
+    #expect(orderedKey.calls == 1)
+  }
+
+  @Test("decode - shared non-cyclic Foundation DAG is not treated as a cycle by decodeKey")
+  func sharedNonCyclicFoundationDAGNotCut() {
+    let options = DecodeOptions(decoder: { _, _, _ in
+      let leaf = NSMutableDictionary(dictionary: ["x": "1"])
+      return [leaf, leaf] as [Any]
+    })
+    let leaf = NSMutableDictionary(dictionary: ["x": "1"])
+    let expected = String(describing: [leaf, leaf] as [Any])
+    let actual = options.decodeKey("k")
+    #expect(actual == expected)
+    #expect(actual?.contains("\(NSNull())") == false)
   }
 }

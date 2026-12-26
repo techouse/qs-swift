@@ -25,6 +25,7 @@ extension Optional: QsOptionalValue {
 private protocol QsErasedDictionaryContainer {
   var _qsCount: Int { get }
   func _qsForEachEntry(_ body: (AnyHashable, Any?) -> Void)
+  func _qsForEachValue(_ body: (Any?) -> Void)
   func _qsFirstEntry() -> (key: AnyHashable, value: Any?)?
 }
 
@@ -49,6 +50,12 @@ extension Dictionary: QsErasedDictionaryContainer where Key: Hashable {
     }
   }
 
+  fileprivate func _qsForEachValue(_ body: (Any?) -> Void) {
+    for value in values {
+      body(Utils.eraseOptionalLike(value))
+    }
+  }
+
   fileprivate func _qsFirstEntry() -> (key: AnyHashable, value: Any?)? {
     for (key, value) in self {
       return (AnyHashable(key), Utils.eraseOptionalLike(value))
@@ -63,6 +70,12 @@ extension OrderedDictionary: QsErasedDictionaryContainer where Key: Hashable {
   fileprivate func _qsForEachEntry(_ body: (AnyHashable, Any?) -> Void) {
     for (key, value) in self {
       body(AnyHashable(key), Utils.eraseOptionalLike(value))
+    }
+  }
+
+  fileprivate func _qsForEachValue(_ body: (Any?) -> Void) {
+    for value in values {
+      body(Utils.eraseOptionalLike(value))
     }
   }
 
@@ -555,6 +568,37 @@ internal enum Utils {
     case .stringAny, .stringOptional, .anyHashableAny, .anyHashableOptional,
       .foundationDictionary, .genericDictionary, nil:
       return nil
+    }
+  }
+
+  @inline(__always)
+  internal static func forEachExactContainerChildValue(
+    _ value: Any,
+    _ body: (Any?) -> Void
+  ) {
+    switch exactContainer(value) {
+    case .stringAny(let dict):
+      for child in dict.values { body(eraseOptionalLike(child)) }
+    case .stringOptional(let dict):
+      for child in dict.values { body(eraseOptionalLike(child)) }
+    case .anyHashableAny(let dict):
+      for child in dict.values { body(eraseOptionalLike(child)) }
+    case .anyHashableOptional(let dict):
+      for child in dict.values { body(eraseOptionalLike(child)) }
+    case .arrayAny(let array):
+      for child in array { body(eraseOptionalLike(child)) }
+    case .arrayOptional(let array):
+      for child in array { body(eraseOptionalLike(child)) }
+    case .foundationDictionary(let dict):
+      for (_, child) in dict { body(eraseOptionalLike(child)) }
+    case .foundationArray(let array):
+      for child in array { body(eraseOptionalLike(child)) }
+    case .genericDictionary(let dict):
+      dict._qsForEachValue(body)
+    case .genericArray(let array):
+      array._qsForEachElement { _, child in body(child) }
+    case nil:
+      break
     }
   }
 
