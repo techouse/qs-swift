@@ -305,8 +305,9 @@ public struct DecodeOptions: @unchecked Sendable {
   /// Custom decoders receive `kind = .key`.
   @inlinable
   public func decodeKey(_ value: String?, charset: String.Encoding? = nil) -> String? {
-    let out = decode(value, charset ?? self.charset, .key)
-    return out.map { String(describing: $0) }
+    guard let out = decode(value, charset ?? self.charset, .key) else { return nil }
+    if let string = out as? String { return string }
+    return DecodeInput.keyText(from: out)
   }
 
   /// Decode a value token (scalar). Custom decoders receive `kind = .value`.

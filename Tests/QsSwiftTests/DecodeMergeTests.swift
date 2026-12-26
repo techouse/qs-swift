@@ -142,4 +142,102 @@ struct DecodeMergeTests {
     #expect(a["2"] as? String == "v1")
     #expect(a["3"] as? String == "v9")
   }
+
+  @Test("decode - a cyclic container returned by a custom key decoder is cut instead of crashing")
+  func cyclicContainerFromKeyDecoderIsCut() throws {
+    // Accessor-backed cycles run on every platform (including Linux).
+    try assertCyclicKeyDecoderTerminates(
+      SelfReferencingDictionary.make(["name": "x"]),
+      expecting: ["name", "\(NSNull())"]
+    )
+    try assertCyclicKeyDecoderTerminates(
+      SelfReferencingArray.make(["item"]),
+      expecting: ["item", "\(NSNull())"]
+    )
+
+    // Non-cyclic Foundation containers keep their exact original description.
+    nonisolated(unsafe) let plainDict: NSDictionary = ["k": "v"]
+    let plainDictOpts = DecodeOptions(decoder: { str, _, kind in
+      if kind == .key { return plainDict }
+      return str
+    })
+    #expect(plainDictOpts.decodeKey("a") == String(describing: plainDict))
+
+    nonisolated(unsafe) let plainArray: NSArray = ["one", "two"]
+    let plainArrayOpts = DecodeOptions(decoder: { str, _, kind in
+      if kind == .key { return plainArray }
+      return str
+    })
+    #expect(plainArrayOpts.decodeKey("a") == String(describing: plainArray))
+
+    #if !os(Linux)
+      let cyclicDict = NSMutableDictionary()
+      cyclicDict["self"] = cyclicDict
+      defer { cyclicDict.removeAllObjects() }
+      try assertCyclicKeyDecoderTerminates(cyclicDict, expecting: ["self", "\(NSNull())"])
+
+      let cyclicArray = NSMutableArray()
+      cyclicArray.add(cyclicArray)
+      defer { cyclicArray.removeAllObjects() }
+      try assertCyclicKeyDecoderTerminates(cyclicArray, expecting: ["\(NSNull())"])
+
+      let mutualDict = NSMutableDictionary()
+      let mutualArray = NSMutableArray()
+      mutualDict["arr"] = mutualArray
+      mutualArray.add(mutualDict)
+      defer {
+        mutualDict.removeAllObjects()
+        mutualArray.removeAllObjects()
+      }
+      try assertCyclicKeyDecoderTerminates(mutualDict, expecting: ["arr", "\(NSNull())"])
+
+      // Legacy decoder also goes through decodeKey and must not crash on cyclic containers.
+      @available(*, deprecated)
+      typealias Legacy = LegacyDecoder
+      nonisolated(unsafe) let legacyCycle = cyclicDict
+      let legacy: Legacy = { _, _ in legacyCycle }
+      let legacyOpts = DecodeOptions(legacyDecoder: legacy)
+      let legacyKey = try #require(legacyOpts.decodeKey("a"))
+      #expect(legacyKey.contains("\(NSNull())"))
+      let legacyDecoded = try Qs.decode("a=1", options: legacyOpts)
+      #expect(legacyDecoded.count == 1)
+    #endif
+  }
+
+  private func assertCyclicKeyDecoderTerminates(
+    _ container: Any,
+    expecting fragments: [String]
+  ) throws {
+    nonisolated(unsafe) let cycle = container
+    let configs: [DecodeOptions] = [
+      DecodeOptions(decoder: { str, charset, kind in
+        if kind == .key { return cycle }
+        return Utils.decode(str, charset: charset ?? .utf8)
+      }),
+      DecodeOptions(
+        decoder: { str, charset, kind in
+          if kind == .key { return cycle }
+          return Utils.decode(str, charset: charset ?? .isoLatin1)
+        },
+        charset: .isoLatin1,
+        interpretNumericEntities: true
+      ),
+    ]
+
+    for options in configs {
+      let keyText = try #require(options.decodeKey("a"))
+      for fragment in fragments {
+        #expect(keyText.contains(fragment), "keyText=\(keyText) missing \(fragment)")
+      }
+
+      let decoded = try Qs.decode("a=%26%2365%3B", options: options)
+      #expect(!decoded.isEmpty)
+      let expectedLeaf = options.interpretNumericEntities ? "A" : "&#65;"
+      var cursor: Any? = decoded.values.first
+      while let nested = cursor as? [String: Any] {
+        cursor = nested.values.first
+      }
+      #expect(cursor as? String == expectedLeaf)
+    }
+  }
 }

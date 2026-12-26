@@ -10,10 +10,27 @@ import Foundation
 ///
 /// A Foundation container that contains itself (directly or through descendants) is cut at the
 /// back-reference, which becomes `NSNull`, so the decoded result is always a finite tree.
+@usableFromInline
 internal enum DecodeInput {
   static func value(from raw: Any?) -> Any {
     var cutCycle = false
     return value(from: raw, cutCycle: &cutCycle)
+  }
+
+  /// Stringifies a custom decoder result for `.key` without crashing on self-referential
+  /// Foundation containers. Plain values and non-cyclic containers describe themselves directly;
+  /// cyclic containers describe their cycle-cut copy (`NSNull` at the back-reference).
+  @usableFromInline
+  internal static func keyText(from raw: Any) -> String {
+    if let string = raw as? String { return string }
+    if Utils.isPlainValue(raw) { return String(describing: raw) }
+    var cutCycle = false
+    let converted = value(from: raw, cutCycle: &cutCycle)
+    if cutCycle {
+      return String(describing: DecodeFinalizer.uncompacted(converted))
+    }
+    DecodeFinalizer.dismantle(converted)
+    return String(describing: raw)
   }
 
   /// `value(from:)` for a decoder result whose numeric entities are interpreted next, in its text
