@@ -20,32 +20,21 @@ struct DecodeMergeTests {
   @Test("decode - object input containing itself is cut at the back-reference")
   func cyclicFoundationInputIsCut() throws {
     // Accessor-backed cycle: runs on every platform.
-    try assertCyclicInputIsCut(
-      SelfReferencingDictionary.make(["name": "x"]),
-      verifyDirectLookup: true
-    )
+    try assertCyclicInputIsCut(SelfReferencingDictionary.make(["name": "x"]))
 
-    // Stored cycle: also runs on Linux (Utils avoids corelibs-foundation recursive bridging).
-    let cyclic = NSMutableDictionary()
-    cyclic["name"] = "x"
-    cyclic["self"] = cyclic
-    defer { cyclic.removeAllObjects() }
-    #if canImport(ObjectiveC)
-      try assertCyclicInputIsCut(cyclic, verifyDirectLookup: true)
-    #else
-      // Calling `cyclic.object(forKey: "self")` directly on Linux invokes swift-corelibs-foundation's
-      // recursive bridging; Qs.decode reads the container without triggering that recursion.
-      try assertCyclicInputIsCut(cyclic, verifyDirectLookup: false)
+    #if !os(Linux)
+      // A stored cycle cannot be read on Linux: corelibs-foundation bridges the value it reads
+      // and recurses into the same container (see SelfReferencingFoundation.swift).
+      let cyclic = NSMutableDictionary()
+      cyclic["name"] = "x"
+      cyclic["self"] = cyclic
+      defer { cyclic.removeAllObjects() }
+      try assertCyclicInputIsCut(cyclic)
     #endif
   }
 
-  private func assertCyclicInputIsCut(
-    _ cyclic: NSDictionary,
-    verifyDirectLookup: Bool
-  ) throws {
-    if verifyDirectLookup {
-      #expect((cyclic.object(forKey: "self") as AnyObject?) === cyclic)
-    }
+  private func assertCyclicInputIsCut(_ cyclic: NSDictionary) throws {
+    #expect((cyclic.object(forKey: "self") as AnyObject?) === cyclic)
     let decoded = try Qs.decode(["a": cyclic, "a[extra]": "y"])
     let a = try #require(decoded["a"] as? [String: Any])
     #expect(a["name"] as? String == "x")
@@ -391,5 +380,154 @@ struct DecodeMergeTests {
     let actual = options.decodeKey("k")
     #expect(actual == expected)
     #expect(actual?.contains("\(NSNull())") == false)
+  }
+
+  @Test("decode - cyclic dictionary keys, sets, and wrappers are cut without crashing")
+  func cyclicKeysSetsAndWrappersFromKeyDecoderAreCut() throws {
+    let cyclicArray = NSMutableArray()
+    cyclicArray.add(cyclicArray)
+    let cyclicDict = NSMutableDictionary()
+    cyclicDict["self"] = cyclicDict
+    let foundationArrayKey = NSMutableDictionary()
+    foundationArrayKey.setObject(1, forKey: cyclicArray)
+    let foundationDictKey = NSMutableDictionary()
+    foundationDictKey.setObject(1, forKey: cyclicDict)
+    let nestedSet = NSMutableDictionary()
+    nestedSet["s"] = NSSet(object: cyclicArray)
+    defer {
+      nestedSet.removeAllObjects()
+      foundationDictKey.removeAllObjects()
+      foundationArrayKey.removeAllObjects()
+      cyclicDict.removeAllObjects()
+      cyclicArray.removeAllObjects()
+    }
+
+    let cases: [(String, Any, [String])] = [
+      ("keyA", [cyclicArray: 1], ["\(NSNull())", "1"]),
+      ("keyD", [cyclicDict: 1], ["self", "\(NSNull())", "1"]),
+      ("ordered", OrderedDictionary(uniqueKeysWithValues: [(cyclicArray, 1)]), ["\(NSNull())", "1"]),
+      ("foundationA", foundationArrayKey, ["\(NSNull())", "1"]),
+      ("foundationD", foundationDictKey, ["self", "\(NSNull())", "1"]),
+      ("both", [cyclicArray: cyclicDict], ["self", "\(NSNull())"]),
+      ("set", NSSet(object: cyclicArray), ["\(NSNull())"]),
+      ("swiftSet", Set([cyclicArray]), ["\(NSNull())"]),
+      ("nestedSet", nestedSet, ["s", "\(NSNull())"]),
+    ]
+
+    for (_, fixture, fragments) in cases {
+      try assertCyclicKeyDecoderTerminates(fixture, expecting: fragments)
+    }
+
+    // Legacy decoder with a cyclic dictionary key also terminates safely.
+    let legacyKeyBox = UncheckedTestBox(value: [cyclicArray: 1])
+    let legacyOpts = DecodeOptions(legacyDecoder: { _, _ in legacyKeyBox.value })
+    let legacyKey = try #require(legacyOpts.decodeKey("a"))
+    #expect(legacyKey.contains("\(NSNull())"))
+    #expect(try Qs.decode("a=1", options: legacyOpts).count == 1)
+
+    #if canImport(ObjectiveC)
+      // Darwin supports direct construction and inspection of NSOrderedSet containing a cycle,
+      // including wrapped inside AnyHashable (which does not bridge NSOrderedSet).
+      let cyclicOrderedSet = NSOrderedSet(object: cyclicDict)
+      try assertCyclicKeyDecoderTerminates(cyclicOrderedSet, expecting: ["self", "\(NSNull())"])
+      try assertCyclicKeyDecoderTerminates(
+        AnyHashable(cyclicOrderedSet),
+        expecting: ["self", "\(NSNull())"]
+      )
+      try assertCyclicKeyDecoderTerminates(
+        [AnyHashable(cyclicOrderedSet): 1] as [AnyHashable: Any],
+        expecting: ["self", "\(NSNull())", "1"]
+      )
+      try assertCyclicKeyDecoderTerminates(
+        ["a": AnyHashable(cyclicOrderedSet)],
+        expecting: ["a", "self", "\(NSNull())"]
+      )
+    #else
+      // Linux constructs AnyHashable around stored Foundation cycles without trapping.
+      try assertCyclicKeyDecoderTerminates(AnyHashable(cyclicDict), expecting: ["self", "\(NSNull())"])
+      try assertCyclicKeyDecoderTerminates(
+        [AnyHashable(cyclicArray): 1] as [AnyHashable: Any],
+        expecting: ["\(NSNull())", "1"]
+      )
+      try assertCyclicKeyDecoderTerminates(
+        ["a": AnyHashable(cyclicArray)],
+        expecting: ["a", "\(NSNull())"]
+      )
+    #endif
+
+    // Mutated NSOrderedSet member stress case: cut on Darwin, fail-closed finite placeholder on Linux.
+    let mutElem = NSMutableArray(array: [NSNull()])
+    let mutatedOrderedSet = NSOrderedSet(object: mutElem)
+    mutElem.replaceObject(at: 0, with: mutElem)
+    defer { mutElem.removeAllObjects() }
+    let orderedSetBox = UncheckedTestBox(value: mutatedOrderedSet)
+    let orderedSetOpts = DecodeOptions(decoder: { _, _, _ in orderedSetBox.value })
+    let orderedSetKey = try #require(orderedSetOpts.decodeKey("k"))
+    #expect(!orderedSetKey.isEmpty)
+    #if canImport(ObjectiveC)
+      #expect(orderedSetKey.contains("\(NSNull())"))
+    #else
+      #expect(orderedSetKey.contains("NSOrderedSet"))
+    #endif
+  }
+
+  @Test("decode - nested Foundation dictionary non-string keys and mutable sets keep native Linux bridging")
+  func nestedFoundationDictionaryKeysAndSetsPreserveBridging() throws {
+    let inner = NSMutableDictionary()
+    inner[NSNumber(value: true)] = "boolean"
+    inner["1"] = "string"
+    let parentArray = NSMutableArray()
+    parentArray.add(inner)
+    let parentDict = NSMutableDictionary()
+    parentDict["inner"] = inner
+
+    let fromArray = try Qs.decode(["root": parentArray] as [String: Any])
+    let fromDict = try Qs.decode(["root": parentDict] as [String: Any])
+
+    let arrayList = try #require(fromArray["root"] as? [Any])
+    let arrayInner = try #require(arrayList.first as? [String: Any])
+    let dictOuter = try #require(fromDict["root"] as? [String: Any])
+    let dictInner = try #require(dictOuter["inner"] as? [String: Any])
+
+    #if !canImport(ObjectiveC)
+      // Linux bridges nested Foundation collections normally: Bool key becomes "true", keeping both entries.
+      #expect(arrayInner["true"] as? String == "boolean")
+      #expect(arrayInner["1"] as? String == "string")
+      #expect(arrayInner.count == 2)
+      #expect(dictInner["true"] as? String == "boolean")
+      #expect(dictInner["1"] as? String == "string")
+      #expect(dictInner.count == 2)
+
+      // Nested Data key preserves Swift Data description ("2 bytes") rather than NSData ("<0102>").
+      let dataDict = NSMutableDictionary()
+      dataDict[Data([0x01, 0x02])] = "payload"
+      let dataParent = NSMutableDictionary()
+      dataParent["inner"] = dataDict
+      let decodedData = try Qs.decode(["root": dataParent] as [String: Any])
+      let decodedDataOuter = try #require(decodedData["root"] as? [String: Any])
+      let decodedDataInner = try #require(decodedDataOuter["inner"] as? [String: Any])
+      #expect(decodedDataInner["2 bytes"] as? String == "payload")
+
+      // Nested NSMutableSet bridges to an independent Set<AnyHashable> snapshot unaffected by later mutation.
+      let mutableSet = NSMutableSet(object: "one")
+      let setDict = NSMutableDictionary()
+      setDict["s"] = mutableSet
+      let setArray = NSMutableArray()
+      setArray.add(mutableSet)
+      let setResult = try Qs.decode(["d": setDict, "a": setArray] as [String: Any])
+      let fromSetDict = try #require((setResult["d"] as? [String: Any])?["s"])
+      let fromSetArray = try #require((setResult["a"] as? [Any])?.first)
+      mutableSet.add("two")
+      for value in [fromSetDict, fromSetArray] {
+        #expect((value as AnyObject) !== mutableSet)
+        let bridged = try #require(value as? Set<AnyHashable>)
+        #expect(bridged.count == 1)
+        #expect(bridged.contains("one"))
+      }
+    #else
+      // Darwin preserves Objective-C string-key precedence ("1" wins over NSNumber(true) -> "1").
+      #expect(arrayInner["1"] as? String == "string")
+      #expect(dictInner["1"] as? String == "string")
+    #endif
   }
 }

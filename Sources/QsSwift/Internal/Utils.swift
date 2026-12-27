@@ -19,13 +19,13 @@ extension Optional: QsOptionalValue {
   }
 }
 
-// Type-erased traversal hooks for generic Array/Dictionary/OrderedDictionary values.
+// Type-erased traversal hooks for generic Array/Dictionary/OrderedDictionary/Set values.
 // These preserve support for typed Swift containers like `[Int: String]` without falling
 // back to the broad runtime casts that became unsafe on Swift 6.3 for deep graphs.
 private protocol QsErasedDictionaryContainer {
   var _qsCount: Int { get }
   func _qsForEachEntry(_ body: (AnyHashable, Any?) -> Void)
-  func _qsForEachValue(_ body: (Any?) -> Void)
+  func _qsForEachRawEntry(_ body: (Any, Any) -> Void)
   func _qsFirstEntry() -> (key: AnyHashable, value: Any?)?
 }
 
@@ -39,6 +39,12 @@ private protocol QsErasedOrderedDictionaryContainer: QsErasedDictionaryContainer
 private protocol QsErasedArrayContainer {
   var _qsCount: Int { get }
   func _qsForEachElement(_ body: (Int, Any?) -> Void)
+  func _qsForEachRawElement(_ body: (Any) -> Void)
+}
+
+private protocol QsErasedSetContainer {
+  var _qsCount: Int { get }
+  func _qsForEachRawElement(_ body: (Any) -> Void)
 }
 
 extension Dictionary: QsErasedDictionaryContainer where Key: Hashable {
@@ -50,9 +56,9 @@ extension Dictionary: QsErasedDictionaryContainer where Key: Hashable {
     }
   }
 
-  fileprivate func _qsForEachValue(_ body: (Any?) -> Void) {
-    for value in values {
-      body(Utils.eraseOptionalLike(value))
+  fileprivate func _qsForEachRawEntry(_ body: (Any, Any) -> Void) {
+    for (key, value) in self {
+      body(key, value)
     }
   }
 
@@ -73,9 +79,9 @@ extension OrderedDictionary: QsErasedDictionaryContainer where Key: Hashable {
     }
   }
 
-  fileprivate func _qsForEachValue(_ body: (Any?) -> Void) {
-    for value in values {
-      body(Utils.eraseOptionalLike(value))
+  fileprivate func _qsForEachRawEntry(_ body: (Any, Any) -> Void) {
+    for (key, value) in self {
+      body(key, value)
     }
   }
 
@@ -101,6 +107,22 @@ extension Array: QsErasedArrayContainer {
   fileprivate func _qsForEachElement(_ body: (Int, Any?) -> Void) {
     for (index, value) in enumerated() {
       body(index, Utils.eraseOptionalLike(value))
+    }
+  }
+
+  fileprivate func _qsForEachRawElement(_ body: (Any) -> Void) {
+    for value in self {
+      body(value)
+    }
+  }
+}
+
+extension Set: QsErasedSetContainer {
+  fileprivate var _qsCount: Int { count }
+
+  fileprivate func _qsForEachRawElement(_ body: (Any) -> Void) {
+    for value in self {
+      body(value)
     }
   }
 }
@@ -353,102 +375,18 @@ internal enum Utils {
     return state.entries
   }
 
-  /// Iterates an `NSDictionary` without triggering recursive collection bridging on non-Darwin
-  /// platforms (`swift-corelibs-foundation`), preserving nested `NSDictionary`/`NSArray` object
-  /// identities so cycle detection runs before any recursive conversion.
-  @inline(__always)
-  private static func forEachFoundationDictionaryEntry(
-    _ dict: NSDictionary,
-    _ body: (_ key: Any, _ value: Any?) -> Void
-  ) {
-    #if canImport(ObjectiveC)
-      for (rawKey, child) in dict {
-        body(rawKey, eraseOptionalLike(child))
-      }
-    #else
-      let dictType = Swift.type(of: dict)
-      if dictType === NSDictionary.self || dictType === NSMutableDictionary.self {
-        let count = dict.count
-        if count == 0 { return }
-        let children = dict.customMirror.children
-        if children.count == count {
-          for child in children {
-            guard let pair = child.value as? (key: NSObject, value: AnyObject) else { continue }
-            let rawValue: Any
-            if pair.value is NSDictionary || pair.value is NSArray || pair.value is NSSet
-              || pair.value is NSOrderedSet
-            {
-              rawValue = pair.value
-            } else if pair.key is NSDictionary || pair.key is NSArray || pair.key is NSSet
-              || pair.key is NSOrderedSet
-            {
-              rawValue = NSArray(object: pair.value).object(at: 0)
-            } else {
-              rawValue = dict.object(forKey: pair.key) ?? NSArray(object: pair.value).object(at: 0)
-            }
-            body(pair.key, eraseOptionalLike(rawValue))
-          }
-          return
-        }
-      }
-      for (rawKey, child) in dict {
-        body(rawKey, eraseOptionalLike(child))
-      }
-    #endif
-  }
-
-  /// Iterates an `NSArray` without triggering recursive collection bridging on non-Darwin
-  /// platforms (`swift-corelibs-foundation`), preserving nested `NSDictionary`/`NSArray` object
-  /// identities so cycle detection runs before any recursive conversion.
-  @inline(__always)
-  private static func forEachFoundationArrayElement(
-    _ array: NSArray,
-    _ body: (_ index: Int, _ element: Any?) -> Void
-  ) {
-    #if canImport(ObjectiveC)
-      for (index, element) in array.enumerated() {
-        body(index, eraseOptionalLike(element))
-      }
-    #else
-      let arrayType = Swift.type(of: array)
-      if arrayType === NSArray.self || arrayType === NSMutableArray.self {
-        let count = array.count
-        if count == 0 { return }
-        let children = array.customMirror.children
-        if children.count == count {
-          var index = 0
-          for child in children {
-            let obj = child.value as AnyObject
-            let rawValue: Any
-            if obj is NSDictionary || obj is NSArray || obj is NSSet || obj is NSOrderedSet {
-              rawValue = obj
-            } else {
-              rawValue = array.object(at: index)
-            }
-            body(index, eraseOptionalLike(rawValue))
-            index += 1
-          }
-          return
-        }
-      }
-      for (index, element) in array.enumerated() {
-        body(index, eraseOptionalLike(element))
-      }
-    #endif
-  }
-
   @inline(__always)
   internal static func stringifiedEntriesPreservingStringKeyPrecedence(
     _ dict: NSDictionary
   ) -> [(String, Any?)] {
     var state = EntryMergeState(capacity: dict.count)
 
-    forEachFoundationDictionaryEntry(dict) { rawKey, child in
-      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { return }
+    for (rawKey, child) in dict {
+      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { continue }
       mergeStringifiedEntry(
         String(describing: rawKey),
         rank: rawKey is String ? 2 : 1,
-        value: child,
+        value: eraseOptionalLike(child),
         state: &state
       )
     }
@@ -491,15 +429,15 @@ internal enum Utils {
   ) -> SingleLogicalEntry? {
     var state = EntryMergeState(capacity: min(dict.count, 2))
 
-    forEachFoundationDictionaryEntry(dict) { rawKey, child in
-      guard state.entries.count <= 1 else { return }
-      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { return }
+    for (rawKey, child) in dict {
+      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { continue }
       mergeStringifiedEntry(
         String(describing: rawKey),
         rank: rawKey is String ? 2 : 1,
-        value: child,
+        value: eraseOptionalLike(child),
         state: &state
       )
+      if state.entries.count > 1 { return nil }
     }
 
     guard state.entries.count == 1 else { return nil }
@@ -639,8 +577,8 @@ internal enum Utils {
       }
     case .foundationArray(let array):
       return body(array.count) { visit in
-        forEachFoundationArrayElement(array) { index, element in
-          visit(index, element)
+        for (index, element) in array.enumerated() {
+          visit(index, eraseOptionalLike(element))
         }
       }
     case .genericArray(let array):
@@ -655,35 +593,139 @@ internal enum Utils {
     }
   }
 
+  internal enum SwiftContainerSnapshot {
+    case dictionary([(Any, Any)])
+    case sequence([Any])
+  }
+
+  /// Visits raw keys and values/elements of a Swift container (`Dictionary`, `OrderedDictionary`,
+  /// `Array`, `Set`) without formatting keys or converting generic keys to `AnyHashable`.
+  /// Callers must handle Foundation container classes before invoking this helper.
   @inline(__always)
-  internal static func forEachExactContainerChildValue(
+  internal static func visitSwiftContainerChildren(
     _ value: Any,
-    _ body: (Any?) -> Void
+    _ visit: (Any) -> Void
   ) {
-    switch exactContainer(value) {
-    case .stringAny(let dict):
-      for child in dict.values { body(eraseOptionalLike(child)) }
-    case .stringOptional(let dict):
-      for child in dict.values { body(eraseOptionalLike(child)) }
-    case .anyHashableAny(let dict):
-      for child in dict.values { body(eraseOptionalLike(child)) }
-    case .anyHashableOptional(let dict):
-      for child in dict.values { body(eraseOptionalLike(child)) }
-    case .arrayAny(let array):
-      for child in array { body(eraseOptionalLike(child)) }
-    case .arrayOptional(let array):
-      for child in array { body(eraseOptionalLike(child)) }
-    case .foundationDictionary(let dict):
-      forEachFoundationDictionaryEntry(dict) { _, child in body(child) }
-    case .foundationArray(let array):
-      forEachFoundationArrayElement(array) { _, child in body(child) }
-    case .genericDictionary(let dict):
-      dict._qsForEachValue(body)
-    case .genericArray(let array):
-      array._qsForEachElement { _, child in body(child) }
-    case nil:
-      break
+    let valueType = Swift.type(of: value)
+
+    @inline(__always)
+    func exactCast<T>(_ type: T.Type) -> T? {
+      guard valueType == type else { return nil }
+      return value as? T
     }
+
+    if let dict = exactCast([String: Any].self) {
+      for child in dict.values { visit(child) }
+      return
+    }
+    if let dict = exactCast([String: Any?].self) {
+      for child in dict.values {
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let dict = exactCast([AnyHashable: Any].self) {
+      for (key, child) in dict {
+        visit(key)
+        visit(child)
+      }
+      return
+    }
+    if let dict = exactCast([AnyHashable: Any?].self) {
+      for (key, child) in dict {
+        visit(key)
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let array = exactCast([Any].self) {
+      for child in array { visit(child) }
+      return
+    }
+    if let array = exactCast([Any?].self) {
+      for child in array {
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let dict = value as? any QsErasedDictionaryContainer {
+      dict._qsForEachRawEntry { key, child in
+        visit(key)
+        visit(child)
+      }
+      return
+    }
+    if let array = value as? any QsErasedArrayContainer {
+      array._qsForEachRawElement(visit)
+      return
+    }
+    if let set = value as? any QsErasedSetContainer {
+      set._qsForEachRawElement(visit)
+    }
+  }
+
+  /// Snapshots raw keys/values or elements of a Swift container (`Dictionary`, `OrderedDictionary`,
+  /// `Array`, `Set`) without formatting keys or converting generic keys to `AnyHashable`.
+  /// Callers must handle Foundation container classes before invoking this helper.
+  @inline(__always)
+  internal static func swiftContainerSnapshot(_ value: Any) -> SwiftContainerSnapshot? {
+    let valueType = Swift.type(of: value)
+
+    @inline(__always)
+    func exactCast<T>(_ type: T.Type) -> T? {
+      guard valueType == type else { return nil }
+      return value as? T
+    }
+
+    if let dict = exactCast([String: Any].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([String: Any?].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child as Any)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([AnyHashable: Any].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([AnyHashable: Any?].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child as Any)) }
+      return .dictionary(entries)
+    }
+    if let array = exactCast([Any].self) {
+      return .sequence(array)
+    }
+    if let array = exactCast([Any?].self) {
+      return .sequence(array.map { $0 as Any })
+    }
+    if let dict = value as? any QsErasedDictionaryContainer {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict._qsCount)
+      dict._qsForEachRawEntry { key, child in entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let array = value as? any QsErasedArrayContainer {
+      var elements: [Any] = []
+      elements.reserveCapacity(array._qsCount)
+      array._qsForEachRawElement { elements.append($0) }
+      return .sequence(elements)
+    }
+    if let set = value as? any QsErasedSetContainer {
+      var elements: [Any] = []
+      elements.reserveCapacity(set._qsCount)
+      set._qsForEachRawElement { elements.append($0) }
+      return .sequence(elements)
+    }
+    return nil
   }
 
   // MARK: - Ordered dictionaries
@@ -874,8 +916,8 @@ internal enum Utils {
 
       let box = ArrayBox(array.count)
       stack.append(.commitArray(box, foundationID, assign))
-      Utils.forEachFoundationArrayElement(array) { index, child in
-        stack.append(.build(node: child, assign: { value in box.arr[index] = value }))
+      for (index, child) in array.enumerated() {
+        stack.append(.build(node: Utils.eraseOptionalLike(child), assign: { value in box.arr[index] = value }))
       }
     }
 
@@ -1009,11 +1051,11 @@ internal enum Utils {
       case .foundationDictionary(let dict):
         guard visitedFoundationContainers.insert(ObjectIdentifier(dict)).inserted else { continue }
         stack.reserveCapacity(stack.count + dict.count)
-        forEachFoundationDictionaryEntry(dict) { _, child in push(child) }
+        for (_, child) in dict { push(child) }
       case .foundationArray(let array):
         guard visitedFoundationContainers.insert(ObjectIdentifier(array)).inserted else { continue }
         stack.reserveCapacity(stack.count + array.count)
-        forEachFoundationArrayElement(array) { _, child in push(child) }
+        for child in array { push(child) }
       case .genericDictionary(let dict):
         stack.reserveCapacity(stack.count + dict._qsCount)
         dict._qsForEachEntry { _, child in push(child) }

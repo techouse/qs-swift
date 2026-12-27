@@ -17,25 +17,6 @@ internal enum DecodeInput {
     return value(from: raw, cutCycle: &cutCycle)
   }
 
-  /// Stringifies a custom decoder result for `.key` without crashing on self-referential
-  /// Foundation containers. Plain values and non-cyclic containers describe themselves directly;
-  /// cyclic containers describe their cycle-cut copy (`NSNull` at the back-reference).
-  @usableFromInline
-  internal static func keyText(from raw: Any) -> String {
-    if Swift.type(of: raw) == String.self, let string = raw as? String { return string }
-    if Utils.isPlainValue(raw) { return String(describing: raw) }
-    guard containsCycle(in: raw) else {
-      return String(describing: raw)
-    }
-    var cutCycle = false
-    let converted = value(from: raw, cutCycle: &cutCycle)
-    if cutCycle {
-      return String(describing: DecodeFinalizer.uncompacted(converted))
-    }
-    DecodeFinalizer.dismantle(converted)
-    return String(describing: raw)
-  }
-
   /// `value(from:)` for a decoder result whose numeric entities are interpreted next, in its text
   /// (qs calls `String(value)`). A container becomes the text of the caller's own container, since
   /// a `DecodeMap` or `DecodeList` would only give its type name. A list stays a list, and its
@@ -102,50 +83,6 @@ internal enum DecodeInput {
     }
 
     return root
-  }
-
-  private enum CycleStep {
-    case visit(Any)
-    case exit(ObjectIdentifier)
-  }
-
-  /// Iterative, read-only cycle-presence check over container identities and child values.
-  /// Never stringifies dictionary keys and allocates no temporary `DecodeMap`/`DecodeList` nodes.
-  private static func containsCycle(in raw: Any) -> Bool {
-    var stack: [CycleStep] = [.visit(raw)]
-    var active: Set<ObjectIdentifier> = []
-    var cleared: Set<ObjectIdentifier> = []
-
-    @inline(__always)
-    func pushChild(_ child: Any?) {
-      guard let unwrapped = Utils.eraseOptionalLike(child) else { return }
-      if Utils.isPlainValue(unwrapped) { return }
-      stack.append(.visit(unwrapped))
-    }
-
-    while let step = stack.popLast() {
-      switch step {
-      case .exit(let id):
-        active.remove(id)
-        cleared.insert(id)
-
-      case .visit(let current):
-        guard let unwrapped = Utils.eraseOptionalLike(current) else { continue }
-        if Utils.isPlainValue(unwrapped) { continue }
-        if unwrapped is DecodeList || unwrapped is DecodeMap { continue }
-
-        if let id = foundationContainerID(unwrapped) {
-          if active.contains(id) { return true }
-          if cleared.contains(id) { continue }
-          active.insert(id)
-          stack.append(.exit(id))
-        }
-
-        Utils.forEachExactContainerChildValue(unwrapped, pushChild)
-      }
-    }
-
-    return false
   }
 
   private enum Task {
