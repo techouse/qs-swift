@@ -129,7 +129,9 @@ extension DecodeInput {
           var entries: [(Any, Any)] = []
           entries.reserveCapacity(count)
           for child in children {
-            guard let pair = child.value as? (key: NSObject, value: AnyObject) else {
+            guard Swift.type(of: child.value) == (key: NSObject, value: AnyObject).self,
+              let pair = child.value as? (key: NSObject, value: AnyObject)
+            else {
               return .unsupported
             }
             entries.append((
@@ -170,7 +172,9 @@ extension DecodeInput {
         return .sequence(elements)
       }
       if let set = container as? NSSet {
-        if containerType === NSSet.self || containerType === NSMutableSet.self {
+        if containerType === NSSet.self || containerType === NSMutableSet.self
+          || containerType === NSCountedSet.self
+        {
           let count = set.count
           if count == 0 { return .sequence([]) }
           let children = set.customMirror.children

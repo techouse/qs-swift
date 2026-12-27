@@ -471,6 +471,58 @@ struct DecodeMergeTests {
     #endif
   }
 
+  @Test("decode - NSCountedSet holding cyclic and acyclic containers terminates safely in decodeKey")
+  func countedSetFromKeyDecoderIsCut() throws {
+    let cyclicArray = NSMutableArray()
+    cyclicArray.add(cyclicArray)
+    let countedSet = NSCountedSet()
+    countedSet.add(cyclicArray)
+    defer {
+      countedSet.removeAllObjects()
+      cyclicArray.removeAllObjects()
+    }
+
+    // Direct, nested-value, and formatting-isolated (`[countedSet, cyclicArray]`) orders.
+    try assertCyclicKeyDecoderTerminates(countedSet, expecting: ["\(NSNull())"])
+    try assertCyclicKeyDecoderTerminates(["s": countedSet], expecting: ["s", "\(NSNull())"])
+    try assertCyclicKeyDecoderTerminates([countedSet, cyclicArray] as [Any], expecting: ["\(NSNull())"])
+
+    // Legacy decoder returning NSCountedSet with a cyclic member.
+    let legacyBox = UncheckedTestBox(value: countedSet)
+    let legacyOpts = DecodeOptions(legacyDecoder: { _, _ in legacyBox.value })
+    let legacyKey = try #require(legacyOpts.decodeKey("x"))
+    #expect(legacyKey.contains("\(NSNull())"))
+    #expect(try Qs.decode("a=1", options: legacyOpts).count == 1)
+
+    // Repeated non-cyclic membership alongside a cyclic member.
+    let mixedCountedSet = NSCountedSet()
+    mixedCountedSet.add("tag")
+    mixedCountedSet.add("tag")
+    mixedCountedSet.add(cyclicArray)
+    defer { mixedCountedSet.removeAllObjects() }
+    try assertCyclicKeyDecoderTerminates(mixedCountedSet, expecting: ["tag", "\(NSNull())"])
+
+    // Repeated membership of an array mutated into a cycle after insertion.
+    let repeatedCyclic = NSMutableArray()
+    let repeatedCountedSet = NSCountedSet()
+    repeatedCountedSet.add(repeatedCyclic)
+    repeatedCountedSet.add(repeatedCyclic)
+    repeatedCyclic.add(repeatedCyclic)
+    defer {
+      repeatedCountedSet.removeAllObjects()
+      repeatedCyclic.removeAllObjects()
+    }
+    try assertCyclicKeyDecoderTerminates(repeatedCountedSet, expecting: ["\(NSNull())"])
+
+    // Acyclic NSCountedSet control keeps its exact original description.
+    let expectedAcyclic = String(describing: NSCountedSet(array: ["one", "one"]))
+    let acyclicOpts = DecodeOptions(decoder: { str, _, kind in
+      if kind == .key { return NSCountedSet(array: ["one", "one"]) }
+      return str
+    })
+    #expect(acyclicOpts.decodeKey("x") == expectedAcyclic)
+  }
+
   @Test("decode - nested Foundation dictionary non-string keys and mutable sets keep native Linux bridging")
   func nestedFoundationDictionaryKeysAndSetsPreserveBridging() throws {
     let inner = NSMutableDictionary()
