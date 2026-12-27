@@ -571,7 +571,8 @@ struct DecodeMergeTests {
       let fromSetArray = try #require((setResult["a"] as? [Any])?.first)
       mutableSet.add("two")
       for value in [fromSetDict, fromSetArray] {
-        #expect((value as AnyObject) !== mutableSet)
+        let sameObject = (value as AnyObject) === (mutableSet as AnyObject)
+        #expect(!sameObject)
         let bridged = try #require(value as? Set<AnyHashable>)
         #expect(bridged.count == 1)
         #expect(bridged.contains("one"))
