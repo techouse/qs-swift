@@ -353,18 +353,102 @@ internal enum Utils {
     return state.entries
   }
 
+  /// Iterates an `NSDictionary` without triggering recursive collection bridging on non-Darwin
+  /// platforms (`swift-corelibs-foundation`), preserving nested `NSDictionary`/`NSArray` object
+  /// identities so cycle detection runs before any recursive conversion.
+  @inline(__always)
+  private static func forEachFoundationDictionaryEntry(
+    _ dict: NSDictionary,
+    _ body: (_ key: Any, _ value: Any?) -> Void
+  ) {
+    #if canImport(ObjectiveC)
+      for (rawKey, child) in dict {
+        body(rawKey, eraseOptionalLike(child))
+      }
+    #else
+      let dictType = Swift.type(of: dict)
+      if dictType === NSDictionary.self || dictType === NSMutableDictionary.self {
+        let count = dict.count
+        if count == 0 { return }
+        let children = dict.customMirror.children
+        if children.count == count {
+          for child in children {
+            guard let pair = child.value as? (key: NSObject, value: AnyObject) else { continue }
+            let rawValue: Any
+            if pair.value is NSDictionary || pair.value is NSArray || pair.value is NSSet
+              || pair.value is NSOrderedSet
+            {
+              rawValue = pair.value
+            } else if pair.key is NSDictionary || pair.key is NSArray || pair.key is NSSet
+              || pair.key is NSOrderedSet
+            {
+              rawValue = NSArray(object: pair.value).object(at: 0)
+            } else {
+              rawValue = dict.object(forKey: pair.key) ?? NSArray(object: pair.value).object(at: 0)
+            }
+            body(pair.key, eraseOptionalLike(rawValue))
+          }
+          return
+        }
+      }
+      for (rawKey, child) in dict {
+        body(rawKey, eraseOptionalLike(child))
+      }
+    #endif
+  }
+
+  /// Iterates an `NSArray` without triggering recursive collection bridging on non-Darwin
+  /// platforms (`swift-corelibs-foundation`), preserving nested `NSDictionary`/`NSArray` object
+  /// identities so cycle detection runs before any recursive conversion.
+  @inline(__always)
+  private static func forEachFoundationArrayElement(
+    _ array: NSArray,
+    _ body: (_ index: Int, _ element: Any?) -> Void
+  ) {
+    #if canImport(ObjectiveC)
+      for (index, element) in array.enumerated() {
+        body(index, eraseOptionalLike(element))
+      }
+    #else
+      let arrayType = Swift.type(of: array)
+      if arrayType === NSArray.self || arrayType === NSMutableArray.self {
+        let count = array.count
+        if count == 0 { return }
+        let children = array.customMirror.children
+        if children.count == count {
+          var index = 0
+          for child in children {
+            let obj = child.value as AnyObject
+            let rawValue: Any
+            if obj is NSDictionary || obj is NSArray || obj is NSSet || obj is NSOrderedSet {
+              rawValue = obj
+            } else {
+              rawValue = array.object(at: index)
+            }
+            body(index, eraseOptionalLike(rawValue))
+            index += 1
+          }
+          return
+        }
+      }
+      for (index, element) in array.enumerated() {
+        body(index, eraseOptionalLike(element))
+      }
+    #endif
+  }
+
   @inline(__always)
   internal static func stringifiedEntriesPreservingStringKeyPrecedence(
     _ dict: NSDictionary
   ) -> [(String, Any?)] {
     var state = EntryMergeState(capacity: dict.count)
 
-    for (rawKey, child) in dict {
-      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { continue }
+    forEachFoundationDictionaryEntry(dict) { rawKey, child in
+      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { return }
       mergeStringifiedEntry(
         String(describing: rawKey),
         rank: rawKey is String ? 2 : 1,
-        value: eraseOptionalLike(child),
+        value: child,
         state: &state
       )
     }
@@ -407,15 +491,15 @@ internal enum Utils {
   ) -> SingleLogicalEntry? {
     var state = EntryMergeState(capacity: min(dict.count, 2))
 
-    for (rawKey, child) in dict {
-      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { continue }
+    forEachFoundationDictionaryEntry(dict) { rawKey, child in
+      guard state.entries.count <= 1 else { return }
+      if let keyHash = rawKey as? AnyHashable, Utils.isOverflowKey(keyHash) { return }
       mergeStringifiedEntry(
         String(describing: rawKey),
         rank: rawKey is String ? 2 : 1,
-        value: eraseOptionalLike(child),
+        value: child,
         state: &state
       )
-      if state.entries.count > 1 { return nil }
     }
 
     guard state.entries.count == 1 else { return nil }
@@ -555,8 +639,8 @@ internal enum Utils {
       }
     case .foundationArray(let array):
       return body(array.count) { visit in
-        for (index, element) in array.enumerated() {
-          visit(index, eraseOptionalLike(element))
+        forEachFoundationArrayElement(array) { index, element in
+          visit(index, element)
         }
       }
     case .genericArray(let array):
@@ -590,9 +674,9 @@ internal enum Utils {
     case .arrayOptional(let array):
       for child in array { body(eraseOptionalLike(child)) }
     case .foundationDictionary(let dict):
-      for (_, child) in dict { body(eraseOptionalLike(child)) }
+      forEachFoundationDictionaryEntry(dict) { _, child in body(child) }
     case .foundationArray(let array):
-      for child in array { body(eraseOptionalLike(child)) }
+      forEachFoundationArrayElement(array) { _, child in body(child) }
     case .genericDictionary(let dict):
       dict._qsForEachValue(body)
     case .genericArray(let array):
@@ -790,8 +874,8 @@ internal enum Utils {
 
       let box = ArrayBox(array.count)
       stack.append(.commitArray(box, foundationID, assign))
-      for (index, child) in array.enumerated() {
-        stack.append(.build(node: Utils.eraseOptionalLike(child), assign: { value in box.arr[index] = value }))
+      Utils.forEachFoundationArrayElement(array) { index, child in
+        stack.append(.build(node: child, assign: { value in box.arr[index] = value }))
       }
     }
 
@@ -925,11 +1009,11 @@ internal enum Utils {
       case .foundationDictionary(let dict):
         guard visitedFoundationContainers.insert(ObjectIdentifier(dict)).inserted else { continue }
         stack.reserveCapacity(stack.count + dict.count)
-        for (_, child) in dict { push(child) }
+        forEachFoundationDictionaryEntry(dict) { _, child in push(child) }
       case .foundationArray(let array):
         guard visitedFoundationContainers.insert(ObjectIdentifier(array)).inserted else { continue }
         stack.reserveCapacity(stack.count + array.count)
-        for child in array { push(child) }
+        forEachFoundationArrayElement(array) { _, child in push(child) }
       case .genericDictionary(let dict):
         stack.reserveCapacity(stack.count + dict._qsCount)
         dict._qsForEachEntry { _, child in push(child) }
