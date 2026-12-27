@@ -24,6 +24,23 @@ extension QsSwift.Decoder {
     valuesParsed: Bool
   ) throws -> Any? {
     guard let givenKey, !givenKey.isEmpty else { return nil }
+    return try parseKeysNode(
+      givenKey: givenKey,
+      value: DecodeInput.value(from: value),
+      options: options,
+      valuesParsed: valuesParsed
+    )
+    .map(DecodeFinalizer.uncompacted)
+  }
+
+  /// `parseKeys` on the decoder's own containers (see `parseObjectNode`).
+  internal static func parseKeysNode(
+    givenKey: String,
+    value: Any,
+    options: DecodeOptions,
+    valuesParsed: Bool
+  ) throws -> Any? {
+    if givenKey.isEmpty { return nil }
 
     let segments = try splitKeyIntoSegments(
       originalKey: givenKey,
@@ -32,7 +49,7 @@ extension QsSwift.Decoder {
       strictDepth: options.strictDepth
     )
 
-    return try parseObject(
+    return try parseObjectNode(
       chain: segments,
       value: value,
       options: options,
@@ -83,21 +100,21 @@ extension QsSwift.Decoder {
 
     // Prepare result; reserve based on '[' count.
     var segments: [String] = []
-    segments.reserveCapacity(key.filter { $0 == "[" }.count + 1)
-
-    // Work with a character array for index arithmetic.
-    let chars = Array(key)
-    let length = chars.count
+    // Work with a byte array for index arithmetic. A `Character` can hold a bracket and the
+    // combining mark after it.
+    let bytes = Array(key.utf8)
+    let length = bytes.count
+    segments.reserveCapacity(bytes.lazy.filter { $0 == openBracket }.count + 1)
 
     // Find the first '[' to separate the non-bracket parent prefix.
     var firstOpen = -1
     var idx = 0
-    while idx < length, chars[idx] != "[" { idx += 1 }
+    while idx < length, bytes[idx] != openBracket { idx += 1 }
     firstOpen = (idx < length) ? idx : -1
 
     // Append the parent prefix (if any).
     if firstOpen > 0 {
-      segments.append(String(chars[0..<firstOpen]))
+      segments.append(.text(bytes[0..<firstOpen]))
     } else if firstOpen == -1 {
       // No brackets at all → the whole key is a single literal segment.
       return [key]
@@ -115,9 +132,9 @@ extension QsSwift.Decoder {
 
       // Balance nested '[' and ']' *within the same group* so "[with[inner]]" stays one segment.
       while i2 < length {
-        if chars[i2] == "[" {
+        if bytes[i2] == openBracket {
           level += 1
-        } else if chars[i2] == "]" {
+        } else if bytes[i2] == closeBracket {
           level -= 1
           if level == 0 {
             close = i2
@@ -134,12 +151,12 @@ extension QsSwift.Decoder {
       }
 
       // Include the surrounding brackets for this balanced group.
-      segments.append(String(chars[open...close]))
+      segments.append(.text(bytes[open...close]))
       collected += 1
 
       // Advance to the next '[' after this closed group.
       var nextOpen = close + 1
-      while nextOpen < length, chars[nextOpen] != "[" { nextOpen += 1 }
+      while nextOpen < length, bytes[nextOpen] != openBracket { nextOpen += 1 }
       open = (nextOpen < length) ? nextOpen : -1
     }
 
@@ -149,7 +166,7 @@ extension QsSwift.Decoder {
         throw DecodeError.depthExceeded(maxDepth: maxDepth)
       }
       // Kotlin parity: wrap the raw remainder (from the next unprocessed '[') in one synthetic segment.
-      segments.append("[" + String(chars[open..<length]) + "]")
+      segments.append("[" + .text(bytes[open..<length]) + "]")
     }
 
     return segments
@@ -163,7 +180,7 @@ extension QsSwift.Decoder {
   /// are preserved. Skips pathological `..` and `.[` cases:
   /// - leading "." is preserved (e.g. ".a" → ".a")
   /// - the first dot in "a..b" is preserved (→ "a.[b]")
-  /// - ".[" is treated as if the dot wasn’t there (→ "a[b]")
+  /// - a dot before "[" is preserved ("a.[b]" stays "a.[b]", so the parent key is "a."), as in qs
   ///
   /// This is the active implementation used by `splitKeyIntoSegments` (the old regex‑based
   /// approach is retained above only for historical reference).
@@ -172,67 +189,69 @@ extension QsSwift.Decoder {
   #endif
   private static func dotToBracket(_ input: String) -> String {
     // Depth-aware scanner that only splits dots at top level.
-    if !input.contains(".") { return input }
+    let bytes = Array(input.utf8)
+    if !bytes.contains(dot) { return input }
 
-    var out = String()
-    out.reserveCapacity(input.count)
-    let chars = Array(input)
-    let length = chars.count
+    var out: [UInt8] = []
+    out.reserveCapacity(bytes.count)
+    let length = bytes.count
     var index = 0
     var depth = 0
 
     while index < length {
-      let ch = chars[index]
-      switch ch {
-      case "[":
+      let byte = bytes[index]
+      switch byte {
+      case openBracket:
         depth += 1
-        out.append(ch)
+        out.append(byte)
         index += 1
 
-      case "]":
+      case closeBracket:
         if depth > 0 { depth -= 1 }
-        out.append(ch)
+        out.append(byte)
         index += 1
 
-      case ".":
+      case dot:
         if depth == 0 {
           let hasNext = (index + 1) < length
-          let next = hasNext ? chars[index + 1] : "\u{0}"
+          let next = hasNext ? bytes[index + 1] : 0
 
-          if next == "[" {
-            // Skip the dot so "a.[b]" behaves like "a[b]"
-            index += 1
-          } else if !hasNext || next == "." {
-            // Trailing dot, or first dot in "a..b": keep literal "."
-            out.append(".")
+          if !hasNext || next == dot || next == openBracket {
+            // Trailing dot, the first dot in "a..b", or a dot before a bracket: keep a
+            // literal "." (qs: "a.[b]" → {"a.": {"b": …}}, like "a..b" → {"a.": {"b": …}}).
+            out.append(dot)
             index += 1
           } else {
             // Normal split: ".segment" → "[segment]"
             var segmentEnd = index + 1
-            while segmentEnd < length && chars[segmentEnd] != "." && chars[segmentEnd] != "[" {
+            while segmentEnd < length && bytes[segmentEnd] != dot && bytes[segmentEnd] != openBracket {
               segmentEnd += 1
             }
-            out.append("[")
-            out.append(String(chars[(index + 1)..<segmentEnd]))
-            out.append("]")
+            out.append(openBracket)
+            out.append(contentsOf: bytes[(index + 1)..<segmentEnd])
+            out.append(closeBracket)
             index = segmentEnd
           }
         } else {
-          out.append(".")
+          out.append(dot)
           index += 1
         }
 
-      case "%":
+      case UInt8(ascii: "%"):
         // Preserve percent sequences verbatim; we never split on %2E here.
-        out.append("%")
+        out.append(byte)
         index += 1
 
       default:
-        out.append(ch)
+        out.append(byte)
         index += 1
       }
     }
 
-    return out
+    return .text(out)
   }
+
+  private static let openBracket = UInt8(ascii: "[")
+  private static let closeBracket = UInt8(ascii: "]")
+  private static let dot = UInt8(ascii: ".")
 }

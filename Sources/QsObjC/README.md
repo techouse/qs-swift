@@ -2,7 +2,7 @@
 
 [![SwiftPM version](https://img.shields.io/github/v/release/techouse/qs-swift?logo=swift&label=SwiftPM)](https://github.com/techouse/qs-swift/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-QsObjC-blue)](https://techouse.github.io/qs-swift/qsobjc/documentation/qsobjc/)
-[![License](https://img.shields.io/github/license/techouse/qs-swift)](LICENSE)
+[![License](https://img.shields.io/github/license/techouse/qs-swift)](../../LICENSE)
 [![Test](https://github.com/techouse/qs-swift/actions/workflows/test.yml/badge.svg)](https://github.com/techouse/qs-swift/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/techouse/qs-swift/graph/badge.svg?token=hk2eROAKOo)](https://codecov.io/gh/techouse/qs-swift)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/7ebd5d6b9de243d79f05fa995f2a2299)](https://app.codacy.com/gh/techouse/qs-swift/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
@@ -30,13 +30,13 @@ API closely and adds a few conveniences for Obj‑C style usage.
 ```swift
 // Package.swift (consumer)
 dependencies: [
-  .package(url: "https://github.com/techouse/qs-swift", from: "1.5.0")
+  .package(url: "https://github.com/techouse/qs-swift", from: "2.0.0")
 ],
 targets: [
   .target(
       name: "YourApp",
       dependencies: [
-        .product(name: "QsObjC", package: "QsSwift") // Objective‑C bridge
+        .product(name: "QsObjC", package: "qs-swift") // Objective‑C bridge
       ]
   )
 ]
@@ -106,8 +106,8 @@ QsEncodeOptions *o = [QsEncodeOptions new];
 o.addQueryPrefix = YES;                 // ?a=b
 o.delimiter = @";";                      // a=b;c=d
 
-// Format: RFC 3986 (default) or RFC 1738
-o.format = QsFormatRFC3986;             // or QsFormatRFC1738
+// Format: RFC 3986 (default), RFC 1738 or WHATWG
+o.format = QsFormatRfc3986;             // or QsFormatRfc1738, QsFormatWhatwg
 
 // Keys/values percent-encoding control
 o.encode = YES;                         // default YES; NO passes tokens as-is
@@ -122,7 +122,7 @@ o.encodeDotInKeys = NO;                 // rewrite literal key dots; also enable
 //    QsListFormatBrackets => a[]=1&a[]=2
 //    QsListFormatIndices  => a[0]=1&a[1]=2
 //    QsListFormatRepeatKey=> a=1&a=2
-//    QsListFormatComma    => a=1,2 (see commaRoundTrip)
+//    QsListFormatComma    => a=1,2 (each element encoded, joined by a literal comma; see commaRoundTrip)
 o.listFormat      = QsListFormatIndices;
 o.indices         = @(YES);              // only used when listFormat is nil (deprecated)
 o.allowEmptyLists = NO;
@@ -193,6 +193,8 @@ d.parameterLimit = 1000;                // must be > 0 (defensive cap on number 
 // A negative limit makes limit-enforced list construction/merges overflow or throw;
 // allowEmptyLists can still preserve parser-recognized empty lists by bypassing that enforcement.
 // Each comma group in a[]= counts as one outer element; strict mode also limits its inner count.
+// A soft-overflow dictionary returned by an earlier decode is an ordinary dictionary on reuse
+// (counted as one item toward listLimit), and repeated mutable containers are copied per occurrence.
 d.listLimit      = 20;
 d.depth          = 5;                   // maximum bracket nesting (≥ 0)
 
@@ -206,7 +208,8 @@ d.throwOnLimitExceeded = NO;            // if YES, parameter/list violations thr
 
 // Custom scalar decoder (runs before interpretation)
 d.valueDecoderBlock = ^id(NSString * token, NSNumber * charset) {
-  return token; // return the decoded token as an object, or nil to keep the default
+  return token; // return the decoded token as an object; nil does not keep the default
+                // (a nil value becomes NSNull, a nil key drops the pair)
 };
 // Prefer the KEY/VALUE‑aware variant when you need context:
 d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
@@ -215,7 +218,8 @@ d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
   return token;
 };
 
-// Legacy two‑argument is still available (deprecated):
+// Legacy two‑argument is still available (deprecated). It is applied to keys only;
+// values are decoded by the default decoder. Use decoderBlock or valueDecoderBlock for both.
 // d.legacyDecoderBlock = ^id(NSString * token, NSNumber * charset) { /* ... */ };
 
 // Alternate delimiters
@@ -224,9 +228,15 @@ d.decoderBlock = ^id(NSString * token, NSNumber * charset, NSNumber * kind) {
 //   d.delimiter = [QsDelimiter semicolon];
 // Regex delimiters
 //   d.delimiter = [QsDelimiter commaOrSemicolon];
-
-> **Note (ISO‑8859‑1 + `interpretNumericEntities` + `comma`)**: When you explicitly use `a[]=` with `comma:YES`, a token like `a[]=1,&#9786;` decodes as a **single element** array `[@"1,☺"]` — the scalar is kept together and numeric entities are interpreted. This matches the Swift port’s semantics and avoids surprising splits when brackets specify the array.
 ```
+
+With ISO-8859-1, `interpretNumericEntities = YES` and `comma = YES`, the decoder interprets
+entities after splitting each group. For example, `a[]=1,%26%239786%3B` gives
+`@[ @[ @"1", @"☺" ] ]` under `a`. A lone surrogate or an entity above U+10FFFF becomes U+FFFD.
+
+When sending comma lists, split the raw value on literal commas before percent-decoding each item.
+For example, `a=c%2Cd,e` represents `@[ @"c,d", @"e" ]`. The bridge keeps its existing dot option
+behavior. Setting `decodeDotInKeys = YES` also enables dot paths, even when `allowDots` is `NO`.
 
 ### Error handling
 
@@ -237,14 +247,23 @@ All throwing APIs fill `NSError **` with domains and codes that mirror Swift:
     - `QsEncodeErrorCodeDepthExceeded` (`2`) when serialization exceeds `QsEncodeOptions.depth`.
       `error.userInfo[QsEncodeErrorInfo.maxDepthKey]` contains the configured integer limit.
       `[QsEncodeError maxDepthFrom:error]` reads this metadata as a nullable `NSNumber *`.
+    - `QsEncodeErrorCodeUnsupportedCharset` (`3`)
 
 The encode depth limit defaults to `NSIntegerMax` (unlimited). It bounds serializer traversal,
 not the bridge's input-conversion pass or total input size.
 - **Decode**: `QsDecodeErrorInfo.domain` with codes:
-    - `QsDecodeErrorCodeParameterLimitNotPositive`
-    - `QsDecodeErrorCodeParameterLimitExceeded`
-    - `QsDecodeErrorCodeListLimitExceeded`
-    - `QsDecodeErrorCodeDepthExceeded`
+    - `QsDecodeErrorCodeParameterLimitNotPositive` (`1`)
+    - `QsDecodeErrorCodeParameterLimitExceeded` (`2`)
+    - `QsDecodeErrorCodeListLimitExceeded` (`3`)
+    - `QsDecodeErrorCodeDepthExceeded` (`4`)
+    - `QsDecodeErrorCodeEmptyDelimiter` (`5`)
+    - `QsDecodeErrorCodeDecodeDotInKeysRequiresAllowDots` (`6`)
+    - `QsDecodeErrorCodeUnsupportedCharset` (`7`)
+
+The bridge adjusts an unsupported charset, a `parameterLimit` below 1 and `decodeDotInKeys` without `allowDots`
+before it calls the library, so it never reports decode codes `6` and `7` or encode code `3`. From the bridge, decode
+code `1` (`QsDecodeErrorCodeParameterLimitNotPositive`) means that the input is not a string or a dictionary (an
+`NSArray` or an `NSNumber`, for example), not that a limit is wrong.
 
 ```objc
 NSError *err = nil;

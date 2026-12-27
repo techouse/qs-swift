@@ -290,20 +290,25 @@ Use these options with `Qs.decode(query, options: .init(...))`:
   dictionary. A negative limit treats every list construction or merge that
   reaches limit enforcement as exceeded. With `allowEmptyLists`, a
   parser-recognized empty list can bypass that enforcement and remain a list.
+  A soft-overflow dictionary returned by an earlier decode loses its overflow
+  mark and counts as one item on reuse (also with `throwOnLimitExceeded: true`);
+  repeated mutable containers are copied separately for each key or value
+  rather than shared across the decode.
 - Comma-separated values such as `a=b,c`: `comma: true`. With strict limit
   handling, an oversized flat comma value throws before its values reach a
   custom decoder.
 - Bracketed comma values such as `a[]=b,c,d` are nested groups and count as one
-  outer list element; the inner group is not capped by `listLimit`.
+  outer list element. `listLimit` caps the inner group only with
+  `throwOnLimitExceeded: true`.
 - Tokens without `=` as `NSNull()`: `strictNullHandling: true`.
 - Custom delimiters: `delimiter: StringDelimiter(";")` or
   `delimiter: try RegexDelimiter("[;,]")`.
 - Legacy charset input: `charset: .isoLatin1`; use `charsetSentinel: true`
   when a form may include `utf8=...` to signal the real charset.
 - HTML numeric entities: `interpretNumericEntities: true`, usually with
-  ISO-8859-1 or charset sentinel handling. Entity interpretation can collapse a
-  comma list to a scalar before non-throwing overflow is applied, preserving the
-  scalar shape instead of producing a numeric-keyed dictionary.
+  ISO-8859-1 or charset sentinel handling. With `comma: true`, entities are
+  interpreted in each comma-separated value after the split, so a comma list
+  stays a list and the usual overflow rules apply.
 - Custom scalar decoding: use `decoder` when key/value behavior differs; key
   decoding should return values that can be stringified.
 - Untrusted input: keep `depth`, `parameterLimit`, and `listLimit` bounded; use

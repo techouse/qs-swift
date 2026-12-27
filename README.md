@@ -52,7 +52,7 @@ Ported from [qs](https://www.npmjs.com/package/qs) for JavaScript.
 ```swift
 // in your Package.swift
 dependencies: [
-    .package(url: "https://github.com/techouse/qs-swift", from: "1.5.0")
+    .package(url: "https://github.com/techouse/qs-swift", from: "2.0.0")
 ],
 targets: [
     .target(
@@ -152,6 +152,9 @@ try Qs.decode("a=b;c=d", options: .init(delimiter: delim))
 // ["a": "b", "c": "d"]
 ```
 
+A delimiter, string or regex, that looks for `%5B` or `%5D` splits the query where it matches the text as written; Node
+`qs` never finds it, because it turns these escapes into brackets first. A string delimiter compares letter case.
+
 ### Dot notation & “decode dots in keys”
 
 ```swift
@@ -165,7 +168,8 @@ let r = try Qs.decode(
 // ["name.obj": ["first": "John", "last": "Doe"]]
 ```
 
-_Note:_ `decodeDotInKeys` implies `allowDots`; you don’t need to set both.
+_Note:_ `decodeDotInKeys` implies `allowDots`; you don’t need to set both. Explicitly combining it with `allowDots: false`
+makes decoding throw `DecodeError.decodeDotInKeysRequiresAllowDots`.
 
 ### Empty lists & duplicates
 
@@ -182,6 +186,9 @@ try Qs.decode("foo=bar&foo=baz", options: .init(duplicates: .first))
 try Qs.decode("foo=bar&foo=baz", options: .init(duplicates: .last))
 // ["foo": "baz"]
 ```
+
+Keys that are canonically equivalent in Unicode (`é` as one or as two code points) are the same key, because Swift
+dictionaries compare them so; Node `qs` keeps both.
 
 ### Object/scalar conflicts (`strictMerge`, default: `true`)
 
@@ -228,7 +235,16 @@ try Qs.decode(
 // ["a": "☺"]
 ```
 
-_Heads-up:_ If you also enable `comma: true`, entity interpretation happens **after** comma processing. When you use list syntax like `a[]=...`, a comma-joined scalar stays a **single** element (e.g. `["1,☺"]`) inside the list, matching the library’s tests and cross-port behavior.
+Decimal entities are interpreted, matching HTML and Node `qs` 6.17.2: a surrogate pair written as two entities
+(`&#55357;&#56832;`) combines into one character, and a lone surrogate half or a value above U+10FFFF becomes
+U+FFFD. Hexadecimal (`&#x263A;`) entities are also interpreted; Node `qs` leaves them literal.
+
+_Heads-up:_ If you also enable `comma: true`, entities are interpreted in each comma-separated value after the split, so
+the list is kept: `a=1,%26%239786%3B` gives `["a": ["1", "☺"]]`, and `a[]=1,%26%239786%3B` gives `["a": [["1", "☺"]]]`.
+
+With `interpretNumericEntities` in ISO-8859-1, a dictionary returned by a custom `decoder`, or a list inside a returned
+list, becomes its Swift description (`["k": "A"]`); Node `qs` gives `[object Object]` for a dictionary and joins a list
+(`x,A`).
 
 ### Lists
 
@@ -283,6 +299,14 @@ When a soft overflow has already produced a numeric-keyed map, later flat comma 
 elements at successive indices. Bracket-push groups spread only their outer wrapper: with
 `comma: true, listLimit: 2`, `a[]=1&a[]=2&a[]=3&a[]=4,5` becomes
 `["a": ["0": "1", "1": "2", "2": "3", "3": ["4", "5"]]]`. Incoming dictionaries remain single values.
+
+A dictionary made by soft list overflow is an ordinary dictionary once `Qs.decode` returns it. If a custom
+`decoder` hands it to a later decode, `a=x&a=B` keeps it as one item of the list and counts it as one item
+toward `listLimit`, also with `throwOnLimitExceeded: true` (structured input treats it the same way). Node `qs`
+remembers the overflow and appends its entries instead. Likewise, when a custom `decoder` or structured input
+supplies the same mutable reference container (such as `NSMutableArray` or `NSMutableDictionary`) in multiple
+keys or values, `QsSwift` copies it separately for each occurrence rather than sharing one copy across the
+decode as Node `qs` does.
 
 ---
 
@@ -366,6 +390,25 @@ try Qs.encode(["a": ["b", "c"]], options: .init(listFormat: .repeatKey, encode: 
 try Qs.encode(["a": ["b", "c"]], options: .init(listFormat: .comma, encode: false))
 // "a=b,c"
 ```
+
+With `.comma`, each element is percent-encoded on its own and the elements are joined with a literal `,`, so a comma
+inside an element stays distinguishable from the separator and the list decodes back with `comma: true`:
+
+```swift
+try Qs.encode(["a": ["c,d", "e"]], options: .init(listFormat: .comma))
+// "a=c%2Cd,e"   (earlier releases wrote "a=c%2Cd%2Ce")
+try Qs.decode("a=c%2Cd,e", options: .init(comma: true))
+// ["a": ["c,d", "e"]]
+```
+
+A custom `encoder` is called once per element with the element itself (a number stays a number), and then once for the
+key. With the default encoder, a nested list is written as its own elements joined by `,`, so its commas are encoded
+(`[["x", "y"], "z"]` → `x%2Cy,z`). A custom encoder is given the nested list instead, with any dates in it already
+serialized. A list holding one `nil`/`NSNull` is a null value; a list holding one empty string is an empty value.
+
+Only a Swift `Array` or an `NSArray` is written as a list. A set, a lazy sequence or an `ArraySlice`, for example, is
+not: as an element of a list or as the value of a key it is written as its Swift description, and dates in it are not
+serialized.
 
 _Note:_ When you select `.comma`, you can set `commaRoundTrip = true` to append `[]` for single‑element lists so they can decode back into arrays. Set `commaCompactNulls = true` to drop `NSNull`/`nil` entries before joining (e.g., `["one", NSNull(), nil, "two"]` → `one,two`). If all entries are `NSNull`/`nil`, the key is omitted; if filtering leaves a single item and `commaRoundTrip = true`, `[]` is preserved.
 
@@ -452,6 +495,20 @@ try Qs.encode(
 // "a=7"
 ```
 
+Neither `dateSerializer` nor a custom `encoder` should change the value being encoded. Swift arrays and dictionaries are
+values, so only a reference type such as `NSMutableArray` or `NSMutableDictionary` can be changed this way. `QsSwift`
+copies the elements of a list and the keys of a dictionary when it reaches them (for the outermost dictionary also the
+values), so a change may or may not show in the output.
+
+### Data
+
+```swift
+try Qs.encode(["a": Data([0xE9])], options: .init(charset: .isoLatin1))
+// "a=%E9"
+```
+
+With `charset: .isoLatin1`, `Data` is read as ISO-8859-1; Node `qs` always reads a `Buffer` as UTF-8.
+
 ### Sorting and filtering
 
 ```swift
@@ -498,13 +555,27 @@ try Qs.encode(["a": "b", "c": "d", "e": "f"], options: .init(encode: false, filt
 // "a=b&e=f"
 ```
 
-### RFC 3986 vs RFC 1738 (spaces)
+### Encoding formats: RFC 3986, RFC 1738 and WHATWG
 
 ```swift
 try Qs.encode(["a": "b c"])                                   // "a=b%20c" (RFC 3986 default)
 try Qs.encode(["a": "b c"], options: .init(format: .rfc3986)) // "a=b%20c"
 try Qs.encode(["a": "b c"], options: .init(format: .rfc1738)) // "a=b+c"
 ```
+
+To percent-encode keys and values the way the
+[WHATWG `application/x-www-form-urlencoded` serializer](https://url.spec.whatwg.org/#concept-urlencoded-serializer)
+does (`URLSearchParams`, HTML form submission), use `.whatwg`. Like RFC 1738 it writes a space as `+`; it also leaves
+`*` unencoded but percent-encodes `~`, `(` and `)`. It only changes encoding, not how `nil`, dates, lists or maps are
+serialized:
+
+```swift
+try Qs.encode(["a": "b c~*()"], options: .init(format: .whatwg)) // "a=b+c%7E*%28%29"
+```
+
+`.whatwg` matches `URLSearchParams` only with the default UTF-8 charset and when keys are encoded too (not with
+`encodeValuesOnly`). With ISO-8859-1 every format uses the same `escape`-based encoding; only the space handling
+differs.
 
 ---
 
@@ -660,6 +731,8 @@ If you simply want to drop keys when a value is not present, prefer `Undefined()
 - If `options.sort != nil`, that comparator decides order.
 - If `options.sort == nil` and `options.encode == false`, key order follows **input traversal** (use `OrderedDictionary`
   for stability).
+- An `OrderedDictionary` of any key and value type keeps its order this way, at any depth. Below the top level, its plain
+  values come before its dictionaries and lists. With `encode: true` and no `sort`, its keys are sorted.
 - Arrays always preserve input order.
 
 ---
@@ -669,6 +742,8 @@ If you simply want to drop keys when a value is not present, prefer `Undefined()
 - Keep `depth` and `parameterLimit` reasonable for untrusted inputs (defaults are sane).
 - `allowEmptyLists`, `allowSparseLists`, and `parseLists` let you tune behavior for edge cases.
 - Use `strictNullHandling` to differentiate `nil` (no `=`) from empty string (`=`).
+- Canonical numeric array/overflow/conflict indices stop at `2^53 - 1` (`9007199254740991`, Decision D9), using checked integer arithmetic and generated-index provenance instead of reproducing JavaScript IEEE-754 overwrites at `2^53`; numeric-looking keys `>= 2^53` remain ordinary string dictionary keys.
+- Structured dictionary inputs with a canonical numeric root and trailing `[]` count nested `List` length and UTF-16 `String` length against `listLimit`, without duck-typing dictionary-owned `"length"` keys (Decision D10).
 
 ---
 

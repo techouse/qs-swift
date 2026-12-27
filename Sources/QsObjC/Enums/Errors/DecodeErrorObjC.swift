@@ -40,6 +40,10 @@
     case depthExceeded = 4
     /// The configured string delimiter was empty.
     case emptyDelimiter = 5
+    /// `decodeDotInKeys` is enabled while `allowDots` is explicitly disabled.
+    case decodeDotInKeysRequiresAllowDots = 6
+    /// `charset` is neither UTF-8 nor ISO-8859-1.
+    case unsupportedCharset = 7
   }
 
   // Nice string for logs / debugging parity with Swift.
@@ -51,6 +55,8 @@
       case .listLimitExceeded: return "listLimitExceeded"
       case .depthExceeded: return "depthExceeded"
       case .emptyDelimiter: return "emptyDelimiter"
+      case .decodeDotInKeysRequiresAllowDots: return "decodeDotInKeysRequiresAllowDots"
+      case .unsupportedCharset: return "unsupportedCharset"
       }
     }
   }

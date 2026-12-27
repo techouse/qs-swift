@@ -19,18 +19,32 @@ extension Optional: QsOptionalValue {
   }
 }
 
-// Type-erased traversal hooks for generic Array/Dictionary/OrderedDictionary values.
+// Type-erased traversal hooks for generic Array/Dictionary/OrderedDictionary/Set values.
 // These preserve support for typed Swift containers like `[Int: String]` without falling
 // back to the broad runtime casts that became unsafe on Swift 6.3 for deep graphs.
 private protocol QsErasedDictionaryContainer {
   var _qsCount: Int { get }
   func _qsForEachEntry(_ body: (AnyHashable, Any?) -> Void)
+  func _qsForEachRawEntry(_ body: (Any, Any) -> Void)
   func _qsFirstEntry() -> (key: AnyHashable, value: Any?)?
+}
+
+// Tells an `OrderedDictionary` apart from the other type-erased dictionaries.
+private protocol QsErasedOrderedDictionaryContainer: QsErasedDictionaryContainer {
+  /// The entries as they are stored. A present value is not put into a new `Optional`, which a
+  /// filter could see, and an `Optional` that the caller stored stays one.
+  func _qsForEachStoredEntry(_ body: (AnyHashable, Any) -> Void)
 }
 
 private protocol QsErasedArrayContainer {
   var _qsCount: Int { get }
   func _qsForEachElement(_ body: (Int, Any?) -> Void)
+  func _qsForEachRawElement(_ body: (Any) -> Void)
+}
+
+private protocol QsErasedSetContainer {
+  var _qsCount: Int { get }
+  func _qsForEachRawElement(_ body: (Any) -> Void)
 }
 
 extension Dictionary: QsErasedDictionaryContainer where Key: Hashable {
@@ -39,6 +53,12 @@ extension Dictionary: QsErasedDictionaryContainer where Key: Hashable {
   fileprivate func _qsForEachEntry(_ body: (AnyHashable, Any?) -> Void) {
     for (key, value) in self {
       body(AnyHashable(key), Utils.eraseOptionalLike(value))
+    }
+  }
+
+  fileprivate func _qsForEachRawEntry(_ body: (Any, Any) -> Void) {
+    for (key, value) in self {
+      body(key, value)
     }
   }
 
@@ -59,11 +79,25 @@ extension OrderedDictionary: QsErasedDictionaryContainer where Key: Hashable {
     }
   }
 
+  fileprivate func _qsForEachRawEntry(_ body: (Any, Any) -> Void) {
+    for (key, value) in self {
+      body(key, value)
+    }
+  }
+
   fileprivate func _qsFirstEntry() -> (key: AnyHashable, value: Any?)? {
     for (key, value) in self {
       return (AnyHashable(key), Utils.eraseOptionalLike(value))
     }
     return nil
+  }
+}
+
+extension OrderedDictionary: QsErasedOrderedDictionaryContainer where Key: Hashable {
+  fileprivate func _qsForEachStoredEntry(_ body: (AnyHashable, Any) -> Void) {
+    for (key, value) in self {
+      body(AnyHashable(key), value)
+    }
   }
 }
 
@@ -73,6 +107,22 @@ extension Array: QsErasedArrayContainer {
   fileprivate func _qsForEachElement(_ body: (Int, Any?) -> Void) {
     for (index, value) in enumerated() {
       body(index, Utils.eraseOptionalLike(value))
+    }
+  }
+
+  fileprivate func _qsForEachRawElement(_ body: (Any) -> Void) {
+    for value in self {
+      body(value)
+    }
+  }
+}
+
+extension Set: QsErasedSetContainer {
+  fileprivate var _qsCount: Int { count }
+
+  fileprivate func _qsForEachRawElement(_ body: (Any) -> Void) {
+    for value in self {
+      body(value)
     }
   }
 }
@@ -163,7 +213,8 @@ internal enum Utils {
         let urlString = nsURL.absoluteString ?? ""
         return skipNulls ? !urlString.isEmpty : true
       }
-      return true
+      // Foundation containers hand back a boxed Swift value, which `type(of:)` sees as a class.
+      return !isOrderedDictionary(value)
     }
 
     // Fast path for common native container shapes used by the encoder.
@@ -182,7 +233,8 @@ internal enum Utils {
       return false
     }
 
-    return true
+    // An `AnyHashable` hides the type of what it holds from the check above.
+    return !(Swift.type(of: value) == AnyHashable.self && isOrderedDictionary(value))
   }
 
   @inline(__always)
@@ -539,6 +591,193 @@ internal enum Utils {
       .foundationDictionary, .genericDictionary, nil:
       return nil
     }
+  }
+
+  internal enum SwiftContainerSnapshot {
+    case dictionary([(Any, Any)])
+    case sequence([Any])
+  }
+
+  /// Visits raw keys and values/elements of a Swift container (`Dictionary`, `OrderedDictionary`,
+  /// `Array`, `Set`) without formatting keys or converting generic keys to `AnyHashable`.
+  /// Callers must handle Foundation container classes before invoking this helper.
+  @inline(__always)
+  internal static func visitSwiftContainerChildren(
+    _ value: Any,
+    _ visit: (Any) -> Void
+  ) {
+    let valueType = Swift.type(of: value)
+
+    @inline(__always)
+    func exactCast<T>(_ type: T.Type) -> T? {
+      guard valueType == type else { return nil }
+      return value as? T
+    }
+
+    if let dict = exactCast([String: Any].self) {
+      for child in dict.values { visit(child) }
+      return
+    }
+    if let dict = exactCast([String: Any?].self) {
+      for child in dict.values {
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let dict = exactCast([AnyHashable: Any].self) {
+      for (key, child) in dict {
+        visit(key)
+        visit(child)
+      }
+      return
+    }
+    if let dict = exactCast([AnyHashable: Any?].self) {
+      for (key, child) in dict {
+        visit(key)
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let array = exactCast([Any].self) {
+      for child in array { visit(child) }
+      return
+    }
+    if let array = exactCast([Any?].self) {
+      for child in array {
+        if let child { visit(child) }
+      }
+      return
+    }
+    if let dict = value as? any QsErasedDictionaryContainer {
+      dict._qsForEachRawEntry { key, child in
+        visit(key)
+        visit(child)
+      }
+      return
+    }
+    if let array = value as? any QsErasedArrayContainer {
+      array._qsForEachRawElement(visit)
+      return
+    }
+    if let set = value as? any QsErasedSetContainer {
+      set._qsForEachRawElement(visit)
+    }
+  }
+
+  /// Snapshots raw keys/values or elements of a Swift container (`Dictionary`, `OrderedDictionary`,
+  /// `Array`, `Set`) without formatting keys or converting generic keys to `AnyHashable`.
+  /// Callers must handle Foundation container classes before invoking this helper.
+  @inline(__always)
+  internal static func swiftContainerSnapshot(_ value: Any) -> SwiftContainerSnapshot? {
+    let valueType = Swift.type(of: value)
+
+    @inline(__always)
+    func exactCast<T>(_ type: T.Type) -> T? {
+      guard valueType == type else { return nil }
+      return value as? T
+    }
+
+    if let dict = exactCast([String: Any].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([String: Any?].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child as Any)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([AnyHashable: Any].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let dict = exactCast([AnyHashable: Any?].self) {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict { entries.append((key, child as Any)) }
+      return .dictionary(entries)
+    }
+    if let array = exactCast([Any].self) {
+      return .sequence(array)
+    }
+    if let array = exactCast([Any?].self) {
+      return .sequence(array.map { $0 as Any })
+    }
+    if let dict = value as? any QsErasedDictionaryContainer {
+      var entries: [(Any, Any)] = []
+      entries.reserveCapacity(dict._qsCount)
+      dict._qsForEachRawEntry { key, child in entries.append((key, child)) }
+      return .dictionary(entries)
+    }
+    if let array = value as? any QsErasedArrayContainer {
+      var elements: [Any] = []
+      elements.reserveCapacity(array._qsCount)
+      array._qsForEachRawElement { elements.append($0) }
+      return .sequence(elements)
+    }
+    if let set = value as? any QsErasedSetContainer {
+      var elements: [Any] = []
+      elements.reserveCapacity(set._qsCount)
+      set._qsForEachRawElement { elements.append($0) }
+      return .sequence(elements)
+    }
+    return nil
+  }
+
+  // MARK: - Ordered dictionaries
+
+  private static let plainTypes: Set<ObjectIdentifier> = {
+    let types: [Any.Type] = [
+      String.self, Int.self, Double.self, Bool.self, NSNull.self, Date.self, URL.self,
+      Float.self, Decimal.self, Int8.self, Int16.self, Int32.self, Int64.self,
+      UInt.self, UInt8.self, UInt16.self, UInt32.self, UInt64.self,
+    ]
+    return Set(types.map { ObjectIdentifier($0) })
+  }()
+
+  /// Whether `value` is a Swift `String`, `Int`, `Double` or `Bool`, the usual list elements. None
+  /// is null, optional or a container, and comparing types tells that without a cast.
+  @inline(__always)
+  static func isSwiftScalar(_ value: Any) -> Bool {
+    let type = Swift.type(of: value)
+    return type == String.self || type == Int.self || type == Double.self || type == Bool.self
+  }
+
+  /// Whether `value` is a plain value, so that no container check is needed. Its type tells that
+  /// far more cheaply than a cast.
+  @inline(__always)
+  static func isPlainValue(_ value: Any) -> Bool {
+    let type = Swift.type(of: value)
+    if plainTypes.contains(ObjectIdentifier(type)) { return true }
+    // Strings and numbers out of a Foundation container.
+    return type is AnyClass && (value is String || value is NSNumber)
+  }
+
+  /// Whether `value` is an `OrderedDictionary`, whatever its key and value types are.
+  @inline(__always)
+  static func isOrderedDictionary(_ value: Any) -> Bool {
+    value is any QsErasedOrderedDictionaryContainer
+  }
+
+  /// The entries of an `OrderedDictionary` other than `OrderedDictionary<String, Any>`, in its
+  /// order and under its own keys, so that keys with the same text stay apart. `nil` for
+  /// anything else.
+  static func otherOrderedDictionary(_ value: Any) -> OrderedDictionary<AnyHashable, Any>? {
+    // Comparing types costs far less than the cast, so the common empty dictionary stops here.
+    let type = Swift.type(of: value)
+    guard type != [String: Any].self, type != OrderedDictionary<String, Any>.self,
+      let dict = value as? any QsErasedOrderedDictionaryContainer
+    else { return nil }
+    var out = OrderedDictionary<AnyHashable, Any>(minimumCapacity: dict._qsCount)
+    dict._qsForEachStoredEntry { key, value in
+      // A `NaN` key does not equal itself and could not be looked up again, so it becomes text.
+      out.updateValue(value, forKey: key == key ? key : JsNumber.describe(key))
+    }
+    return out
   }
 
   // MARK: - Is Empty Check

@@ -364,14 +364,14 @@ struct ExampleTests {
   func encode_bracketNotationForMaps() throws {
     let input: [String: Any] = ["a": ["b": ["c": "d", "e": "f"]]]
     let s = try Qs.encode(input, options: .init(encode: false))
-    #expect(s == "a[b][c]=d&a[b][e]=f")
+    #expect(s.split(separator: "&").sorted() == ["a[b][c]=d", "a[b][e]=f"])
   }
 
   @Test("encode: dot notation with allowDots=true")
   func encode_allowDots() throws {
     let input: [String: Any] = ["a": ["b": ["c": "d", "e": "f"]]]
     let s = try Qs.encode(input, options: .init(allowDots: true, encode: false))
-    #expect(s == "a.b.c=d&a.b.e=f")
+    #expect(s.split(separator: "&").sorted() == ["a.b.c=d", "a.b.e=f"])
   }
 
   @Test("encode: encodeDotInKeys=true")
@@ -494,7 +494,7 @@ struct ExampleTests {
       return value
     }
     let s = try Qs.encode(input, options: .init(encode: false, filter: filter))
-    #expect(s == "a=b&c=d&e[f]=123&e[g][0]=4")
+    #expect(s.split(separator: "&").sorted() == ["a=b", "c=d", "e[f]=123", "e[g][0]=4"])
   }
 
   @Test("encode: filter with IterableFilter")

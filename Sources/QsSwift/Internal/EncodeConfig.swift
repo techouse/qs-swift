@@ -20,6 +20,9 @@ internal struct EncodeConfig {
   let encodeValuesOnly: Bool
   let charset: String.Encoding
   let maxDepth: Int
+  /// The joined value of a comma list whose elements the parent frame already encoded. The
+  /// child frame writes it as-is unless a filter replaced it (qs's `encodeKeysOnly`).
+  var commaEncodedValue: String?
 
   var isCommaListFormat: Bool {
     listFormat == .comma

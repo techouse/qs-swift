@@ -27,6 +27,9 @@ public enum EncodeError: Error, Equatable, CustomStringConvertible {
   /// A value frame exceeds the configured maximum serialization depth.
   case depthExceeded(maxDepth: Int)
 
+  /// `charset` is neither `.utf8` nor `.isoLatin1`.
+  case unsupportedCharset
+
   /// Human-readable description useful in tests and logs.
   public var description: String {
     switch self {
@@ -34,6 +37,8 @@ public enum EncodeError: Error, Equatable, CustomStringConvertible {
       return "Cyclic object graph detected during encoding."
     case .depthExceeded(let maxDepth):
       return "Input depth exceeded depth option of \(maxDepth)"
+    case .unsupportedCharset:
+      return "The charset option must be either .utf8 or .isoLatin1."
     }
   }
 }

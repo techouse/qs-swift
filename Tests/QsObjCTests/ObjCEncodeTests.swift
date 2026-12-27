@@ -53,6 +53,30 @@
       #expect(comma as String == "a=a b")
     }
 
+    @Test("objc-encode: malformed UTF-8 NSData becomes U+FFFD in every list format")
+    func encode_malformedData() throws {
+      let bytes = NSData(data: Data([0xC3, 0x28]))
+      #expect(encode(["a": bytes] as NSDictionary) as String == "a=%EF%BF%BD%28")
+      #expect(encode(["a": ["b": bytes]] as NSDictionary) as String == "a%5Bb%5D=%EF%BF%BD%28")
+      let list: NSDictionary = ["a": [bytes, "x"] as NSArray]
+      #expect(encode(list) as String == "a%5B0%5D=%EF%BF%BD%28&a%5B1%5D=x")
+      #expect(encode(list) { $0.listFormat = .comma } as String == "a=%EF%BF%BD%28,x")
+      let nested: NSDictionary = ["a": [[bytes] as NSArray, "x"] as NSArray]
+      #expect(encode(nested) { $0.listFormat = .comma } as String == "a=%EF%BF%BD%28,x")
+    }
+
+    @Test("a dot or %20 next to a combining mark is found")
+    func encode_combiningMarks() throws {
+      let nested: NSDictionary = ["x": ["a.\u{301}b": 1] as NSDictionary]
+      #expect(encode(nested) { $0.encodeDotInKeys = true } as String == "x.a%252E%CC%81b=1")
+      let spaces: NSDictionary = ["a%20\u{301}": "b"]
+      let encoded = encode(spaces) {
+        $0.encodeValuesOnly = true
+        $0.format = .rfc1738
+      }
+      #expect(encoded as String == "a+\u{301}=b")
+    }
+
     // MARK: - Top-level list / array
 
     @Test("objc-encode: top-level list encodes with indices")

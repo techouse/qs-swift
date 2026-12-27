@@ -7,7 +7,7 @@ extension Utils {
   internal static let overflowKey = OverflowKey()
 
   @usableFromInline
-  internal static let maximumSafeJavaScriptInteger = 9_007_199_254_740_991
+  internal static let maximumSafeJavaScriptInteger: Int64 = 9_007_199_254_740_991
 
   @inline(__always)
   @usableFromInline
@@ -51,31 +51,19 @@ extension Utils {
   @inline(__always)
   @usableFromInline
   internal static func nextOverflowIndex(after index: Int) -> Int? {
-    if index <= maximumSafeJavaScriptInteger { return index + 1 }
-    // qs advances overflow keys with JavaScript Number arithmetic, including
-    // its rounding behavior above Number.MAX_SAFE_INTEGER.
-    let next = Double(index) + 1
-    return next.isFinite ? Int(javascriptIntegerDescription(next)) : nil
+    // Decision D9: advance overflow keys with exact checked integer arithmetic
+    // instead of JavaScript IEEE-754 floating-point rounding above 2^53 - 1.
+    let (next, overflow) = index.addingReportingOverflow(1)
+    return overflow ? nil : next
   }
 
-  /// Expands Swift's shortest `Double` description to JavaScript's fixed integer form.
+  @inline(__always)
   @usableFromInline
-  internal static func javascriptIntegerDescription(_ value: Double) -> String {
-    let description = String(value)
-    guard let exponentIndex = description.firstIndex(where: { $0 == "e" || $0 == "E" }) else {
-      return description.hasSuffix(".0") ? String(description.dropLast(2)) : description
-    }
-
-    let mantissa = description[..<exponentIndex]
-    let exponentStart = description.index(after: exponentIndex)
-    guard let exponent = Int(description[exponentStart...]) else { return description }
-
-    let components = mantissa.split(separator: ".", omittingEmptySubsequences: false)
-    guard let whole = components.first else { return description }
-    let fraction = components.count == 2 ? components[1] : Substring()
-    let zeroCount = exponent - fraction.count
-    guard zeroCount >= 0 else { return description }
-    return String(whole) + String(fraction) + String(repeating: "0", count: zeroCount)
+  internal static func nextOverflowIndex(after index: Int64) -> Int64? {
+    // Decision D9: advance overflow keys with exact checked 64-bit arithmetic
+    // identically across 32-bit (watchOS arm64_32) and 64-bit platforms.
+    let (next, overflow) = index.addingReportingOverflow(1)
+    return overflow ? nil : next
   }
 
   @usableFromInline

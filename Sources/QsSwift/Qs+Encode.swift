@@ -6,7 +6,8 @@ extension Qs {
   /// Encode a Dictionary- or Array-like value into a query string.
   ///
   /// Accepts:
-  /// - `[String: Any]` or `OrderedDictionary<String, Any>`
+  /// - `[String: Any]`, or an `OrderedDictionary` of any key and value type. Keys that are not
+  ///   `String` are written as text.
   /// - `[Any]` (becomes `["0": v0, "1": v1, ...]`)
   ///
   /// Behavior highlights:
@@ -24,7 +25,8 @@ extension Qs {
   /// Ordering rules:
   /// - If `options.sort != nil`, that sorter decides order everywhere.
   /// - If `options.sort == nil` **and** `options.encode == false`, key order follows the input
-  ///   container’s traversal order (e.g., `OrderedDictionary` preserves insertion order).
+  ///   container’s traversal order (e.g., `OrderedDictionary` preserves insertion order). Below the
+  ///   top level, the plain values of an `OrderedDictionary` come before its dictionaries and lists.
   /// - If `options.sort == nil` **and** `options.encode == true`, a deterministic default is applied
   ///   at the top level: non-empty keys sorted A→Z with empty keys (`""`) moved to the end.
   /// - Arrays preserve input order in all list formats.
@@ -42,6 +44,7 @@ extension Qs {
     _ data: Any?,
     options: EncodeOptions = EncodeOptions()
   ) throws -> String {
+    guard options.charset == .utf8 || options.charset == .isoLatin1 else { throw EncodeError.unsupportedCharset }
     guard let data = data else { return "" }
 
     var obj: [String: Any] = [:]
@@ -60,19 +63,9 @@ extension Qs {
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)  // preserves insertion order
 
-    } else if let odNS = data as? OrderedDictionary<NSString, Any> {
-      // Preserve insertion order, normalize keys to Swift String
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(odNS.count)
-      for (key, value) in odNS { od[String(key)] = value }
-      obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
-      objKeys = Array(od.keys)
-
-    } else if let odAH = data as? OrderedDictionary<AnyHashable, Any> {
-      // Preserve insertion order, normalize heterogeneous keys
-      var od = OrderedDictionary<String, Any>()
-      od.reserveCapacity(odAH.count)
-      for (key, value) in odAH { od[JsNumber.describe(key)] = value }
+    } else if let other = Utils.otherOrderedDictionary(data) {
+      // Every other `OrderedDictionary`: preserve insertion order, keys become text
+      let od = textKeyed(other)
       obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
       objKeys = Array(od.keys)
 
@@ -121,6 +114,10 @@ extension Qs {
       } else if let ordered = filtered as? OrderedDictionary<String, Any> {
         obj = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.value) })
         objKeys = Array(ordered.keys)
+      } else if let other = filtered.flatMap(Utils.otherOrderedDictionary) {
+        let od = textKeyed(other)
+        obj = Dictionary(uniqueKeysWithValues: od.map { ($0.key, $0.value) })
+        objKeys = Array(od.keys)
       } else if let array = filtered as? [Any] {
         var od = OrderedDictionary<String, Any>()
         for (index, element) in array.enumerated() { od[String(index)] = element }
@@ -129,6 +126,7 @@ extension Qs {
       }
     }
 
+    var effectiveFilter = options.filter
     if let it = options.filter as? IterableFilter {
       objKeys = it.iterable
       keysLockedByFilter = true
@@ -141,7 +139,11 @@ extension Qs {
 
     // --------- Ordering policy (see doc above) ---------
     if let sorter = options.sort, let keys = objKeys {
-      objKeys = keys.sorted { sorter($0, $1) < 0 }
+      let sortedKeys = keys.sorted { sorter($0, $1) < 0 }
+      objKeys = sortedKeys
+      if keysLockedByFilter {
+        effectiveFilter = IterableFilter(sortedKeys)
+      }
     } else if arrayIndexKeys == nil && options.encode && !keysLockedByFilter, let keys = objKeys {
       // Deterministic default only when percent-encoding is on and filter did not lock keys.
       var ks = keys.compactMap { $0 as? String }  // top-level keys are Strings
@@ -159,7 +161,19 @@ extension Qs {
     let valueEncoder: ValueEncoder? =
       options.encode
       ? { @Sendable (value: Any?, charset: String.Encoding?, format: Format?) -> String in
-        options.getEncoder(value, charset: charset, format: format)
+        // The comma format hands the encoder each element; the default encoder writes a
+        // nested list as its joined text (`[["x", "y"], "z"]` → `x%2Cy,z`), like qs.
+        if listFormat == .comma, !options.hasCustomEncoder, let list = value,
+          !Utils.isSwiftScalar(list), CommaList.isList(list) || CommaList.isMap(list)
+        {
+          let text = CommaList.joined(list) { item in
+            guard let item = Utils.eraseOptionalLike(item), !(item is NSNull) else { return "" }
+            if let data = item as? Data { return Utils.text(of: data, charset: charset ?? options.charset) }
+            return JsNumber.describe(item)
+          }
+          return options.getEncoder(text, charset: charset, format: format)
+        }
+        return options.getEncoder(value, charset: charset, format: format)
       }
       : nil
     let dateSerializer: DateSerializer = { @Sendable (date: Date) -> String in
@@ -175,7 +189,8 @@ extension Qs {
         guard let key = anyKey as? String else { continue }
 
         let containsKey = obj.keys.contains(key)
-        let value = obj[key]  // may be nil if absent
+        // nil if absent; a `nil` from `[String: Any?]` input is boxed in `Any`, so unbox it to null.
+        let value = obj[key].flatMap { Utils.eraseOptionalLike($0) }
 
         // Optionally skip nulls
         if options.skipNulls {
@@ -185,8 +200,7 @@ extension Qs {
         }
 
         let prefix =
-          options.encodeDotInKeys && key.contains(".")
-          ? key.replacingOccurrences(of: ".", with: "%2E") : key
+          options.encodeDotInKeys ? key.replacingLiteral(".", with: "%2E") : key
 
         // Delegate to the lower-level encoder for nested traversal & formatting.
         let encoded = try QsSwift.Encoder.encode(
@@ -205,7 +219,7 @@ extension Qs {
           encoder: valueEncoder,
           serializeDate: dateSerializer,
           sort: options.sort,
-          filter: options.filter,
+          filter: effectiveFilter,
           allowDots: options.getAllowDots,
           format: options.format,
           formatter: options.formatter,
@@ -249,6 +263,16 @@ extension Qs {
 
     out.append(joined)
 
+    return out
+  }
+
+  /// Keys as text. Of two keys with the same text the last wins, in the place of the first.
+  private static func textKeyed(
+    _ dictionary: OrderedDictionary<AnyHashable, Any>
+  ) -> OrderedDictionary<String, Any> {
+    var out = OrderedDictionary<String, Any>()
+    out.reserveCapacity(dictionary.count)
+    for (key, value) in dictionary { out[JsNumber.describe(key)] = value }
     return out
   }
 }

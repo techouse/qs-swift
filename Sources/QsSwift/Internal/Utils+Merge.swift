@@ -3,7 +3,13 @@ import Foundation
 import OrderedCollections
 
 extension QsSwift.Utils {
-  /// Merges two objects, where the source object overrides the target object.
+  /// Merges two values, where the source object overrides the target object.
+  ///
+  /// - Note: This is the value-level merge for Swift containers (including `Set` and
+  ///   `OrderedSet` unions). `Qs.decode` no longer calls it: the decoder merges with
+  ///   `DecodeMerge`, which follows Node `qs` on reference-typed containers.
+  ///
+
   /// If the source is a Dictionary, it will merge its entries into the target.
   /// If the source is an Array, it will append its items to the target.
   /// If the source is a primitive, it will replace the target.

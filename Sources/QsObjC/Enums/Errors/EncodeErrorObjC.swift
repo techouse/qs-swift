@@ -29,6 +29,9 @@
 
     /// Serializer traversal exceeds the configured depth limit.
     case depthExceeded = 2
+
+    /// `charset` is neither UTF-8 nor ISO-8859-1.
+    case unsupportedCharset = 3
   }
 
   // Nice string for logs / debugging parity with Swift.
@@ -37,6 +40,7 @@
       switch self {
       case .cyclicObject: return "cyclicObject"
       case .depthExceeded: return "depthExceeded"
+      case .unsupportedCharset: return "unsupportedCharset"
       }
     }
   }

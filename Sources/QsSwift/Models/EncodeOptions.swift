@@ -19,6 +19,9 @@ public typealias ValueEncoder =
 
 /// A closure that turns a `Date` into a string. If `nil`, the library uses an
 /// ISO-8601 formatter (with fractional seconds iff present).
+///
+/// Neither a date serializer nor a custom encoder should change the value being encoded: a change to
+/// an `NSMutableArray` or `NSMutableDictionary` may or may not show in the output.
 public typealias DateSerializer = @Sendable (_ date: Date) -> String
 
 /// A comparator used to sort parameter keys deterministically. Return `<0` when
@@ -51,6 +54,9 @@ public struct EncodeOptions: @unchecked Sendable {
   /// A custom encoder for values. If `nil`, `Utils.encode` is used.
   /// Note: The encoder is used only when `encode == true`.
   private let encoder: ValueEncoder?
+
+  /// Whether a custom `encoder` was supplied.
+  internal var hasCustomEncoder: Bool { encoder != nil }
 
   /// A custom serializer for `Date` values. If `nil`, an ISO-8601 formatter is used.
   private let dateSerializer: DateSerializer?
@@ -194,9 +200,6 @@ public struct EncodeOptions: @unchecked Sendable {
     depth: Int = .max,
     sort: Sorter? = nil
   ) {
-    // Validate charset (.utf8 or .isoLatin1)
-    precondition(charset == .utf8 || charset == .isoLatin1, "Invalid charset")
-
     self.encoder = encoder
     self.dateSerializer = dateSerializer
     self.listFormat = listFormat

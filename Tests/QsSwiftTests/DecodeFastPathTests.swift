@@ -47,10 +47,10 @@ struct DecodeFastPathTests {
     #expect(aStructuredFirst?[1] as? String == "1")
 
     let flatZeroThenArrayRoot = try Qs.decode("0=y&[]=x")
-    #expect(flatZeroThenArrayRoot["0"] != nil)
+    #expect(strings(flatZeroThenArrayRoot["0"]) == ["y", "x"])
 
     let arrayRootThenFlatZero = try Qs.decode("[]=x&0=y")
-    #expect(strings(arrayRootThenFlatZero["0"]) == ["x", "y"])
+    #expect(strings(arrayRootThenFlatZero["0"]) == ["y", "x"])
 
     let allowDotsCollision = try Qs.decode("a=2&a.b=1", options: .init(allowDots: true))
     let a2 = allowDotsCollision["a"] as? [Any]
@@ -290,6 +290,21 @@ struct DecodeFastPathTests {
     let stripped = try #require(strippedEmptyKey)
     #expect(stripped[""] == nil)
     #expect(stripped["a"] as? String == "1")
+
+    let strict0 = DecodeOptions(listLimit: 0, throwOnLimitExceeded: true)
+    let emptyParts = try #require(try Decoder.decodeFlatQueryStringFast("&&", options: strict0))
+    #expect(emptyParts.isEmpty)
+
+    let trailingEmptyParts = try #require(
+      try Decoder.decodeFlatQueryStringFast("a=1&&", options: strict0)
+    )
+    #expect(trailingEmptyParts["a"] as? String == "1")
+    #expect(trailingEmptyParts.count == 1)
+
+    let emptyKeyWithTrailing = try #require(
+      try Decoder.decodeFlatQueryStringFast("=x&&", options: strict0)
+    )
+    #expect(emptyKeyWithTrailing.isEmpty)
   }
 
   @Test("flat fast kernel returns concrete comma lists on throwing success")

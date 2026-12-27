@@ -27,7 +27,7 @@
 
     /// If set, called to decode a single percent-encoded scalar **before** it’s interpreted
     /// by the core. Return the decoded value (e.g. `NSString`, `NSNumber`, `NSNull`, etc.),
-    /// or `nil` to produce an absent value. The core will honor `nil` (no fallback).
+    /// or `nil`: a `nil` value becomes `NSNull`, a `nil` key drops the pair. There is no fallback.
     ///
     /// - Parameters:
     ///   - string:  The raw token as an Objective‑C string. May be `nil` if the source is empty.
@@ -48,7 +48,9 @@
 
     /// Back‑compat: legacy two‑argument decoder, mirroring Swift `LegacyDecoder` (deprecated).
     /// Prefer `decoderBlock` (the KEY/VALUE‑aware 3‑argument variant).
-    /// Returning `nil` produces an absent value; the core will not fall back.
+    /// `Qs.decode` applies it to keys only; values are decoded by the default decoder.
+    /// Use `decoderBlock` or `valueDecoderBlock` to decode values too.
+    /// Returning `nil` drops the pair; the core will not fall back.
     public typealias LegacyDecoderBlock = (NSString?, NSNumber?) -> Any?
     public var legacyDecoderBlock: LegacyDecoderBlock?
 

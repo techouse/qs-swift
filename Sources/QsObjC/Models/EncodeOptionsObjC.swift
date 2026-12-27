@@ -21,7 +21,8 @@
     /// - Parameters:
     ///   - value:   The value to encode. May be `nil` under strict-null handling.
     ///   - charset: `NSNumber` wrapping `String.Encoding.rawValue`, or `nil` if unspecified.
-    ///   - format:  `NSNumber(0 = RFC 3986, 1 = RFC 1738)`, or `nil` if unspecified.
+    ///   - format:  `NSNumber` wrapping the `QsFormat` raw value (`0` = RFC 3986, `1` = RFC 1738,
+    ///              `2` = WHATWG), or `nil` if unspecified.
     ///
     /// Note: You do not need to normalize spaces here; the core applies the final
     /// space style (`%20` vs `+`) after your block runs.
@@ -189,7 +190,13 @@
         let box = _BlockBox(blk)
         return { value, charset, format in
           let csNum = charset.map { NSNumber(value: $0.rawValue) }
-          let fmtNum = format.map { NSNumber(value: ($0 == .rfc3986 ? 0 : 1)) }
+          let fmtNum = format.map { format -> NSNumber in
+            switch format {
+            case .rfc3986: return NSNumber(value: FormatObjC.rfc3986.rawValue)
+            case .rfc1738: return NSNumber(value: FormatObjC.rfc1738.rawValue)
+            case .whatwg: return NSNumber(value: FormatObjC.whatwg.rawValue)
+            }
+          }
           return box.block(value, csNum, fmtNum) as String
         }
       }()

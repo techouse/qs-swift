@@ -108,7 +108,8 @@ internal enum Encoder {
 
     @inline(__always)
     func bracketSegment(for encodedKey: String) -> String {
-      if lastBracketKey == encodedKey {
+      // By bytes: `==` also accepts a canonically equivalent key, which is spelled differently.
+      if let lastBracketKey, lastBracketKey.utf8.elementsEqual(encodedKey.utf8) {
         return lastBracketSegment
       }
       let segment = "[\(encodedKey)]"
@@ -119,7 +120,7 @@ internal enum Encoder {
 
     @inline(__always)
     func dotSegment(for encodedKey: String) -> String {
-      if lastDotKey == encodedKey {
+      if let lastDotKey, lastDotKey.utf8.elementsEqual(encodedKey.utf8) {
         return lastDotSegment
       }
       let segment = ".\(encodedKey)"
@@ -178,11 +179,19 @@ internal enum Encoder {
         if let date = obj as? Date {
           obj = config.serializeDate?(date) ?? iso8601().string(from: date)
         } else if config.isCommaListFormat, let iterable = obj as? [Any] {
-          obj = iterable.map { element -> Any in
-            if let date = element as? Date {
-              return config.serializeDate?(date) ?? iso8601().string(from: date)
+          // Dates inside nested lists are serialized too (qs `serializeJoinedDates`).
+          // The elements share one memo, whatever type `obj` has: `iterable` is already a copy,
+          // so user code can only run inside `serializingDates`, which turns the memo off first.
+          var memo = CommaList.DateMemo()
+          obj = try iterable.map { element -> Any in
+            try CommaList.serializingDates(
+              element,
+              depth: frame.depth - depth + 1,
+              maxDepth: config.maxDepth,
+              memo: &memo
+            ) { date in
+              config.serializeDate?(date) ?? iso8601().string(from: date)
             }
-            return element
           }
         }
 
@@ -229,12 +238,22 @@ internal enum Encoder {
           return unwrapOptional(some) ?? some
         }()
 
-        if Utils.isNonNullishPrimitive(normalizedScalar, skipNulls: config.skipNulls)
+        // An empty string, including a joined comma value, is present. Handle
+        // nulls above so skipNulls cannot discard a real string.
+        if normalizedScalar is String || Utils.isNonNullishPrimitive(normalizedScalar, skipNulls: config.skipNulls)
           || normalizedScalar is Data
         {
           if let enc = config.encoder {
             let keyPart = config.encodeValuesOnly ? materializedPath() : enc(materializedPath(), nil, nil)
-            let valPart = enc(normalizedScalar, nil, nil)
+            let valPart: String
+            if let encoded = config.commaEncodedValue,
+              let stringValue = normalizedScalar as? String,
+              stringValue.utf8.elementsEqual(encoded.utf8)
+            {
+              valPart = encoded
+            } else {
+              valPart = enc(normalizedScalar, nil, nil)
+            }
             finishFrame("\(config.formatter.apply(keyPart))=\(config.formatter.apply(valPart))")
           } else {
             finishFrame(
@@ -251,7 +270,7 @@ internal enum Encoder {
 
         var seqList = arrayize(obj)
         var commaEffectiveLength: Int?
-        let nextKeyState: EncodeKeyState
+        var nextKeyState: EncodeKeyState
 
         if config.isCommaListFormat, var elements = seqList {
           if config.commaCompactNulls {
@@ -274,40 +293,60 @@ internal enum Encoder {
             obj = elements
           }
 
-          if config.encodeValuesOnly, let enc = config.encoder {
-            elements = elements.map { value in
-              enc(describeForComma(value, charset: config.charset), nil, nil)
-            }
-            seqList = elements
-            obj = elements
-          }
-
           commaEffectiveLength = elements.count
 
-          if !elements.isEmpty {
-            let joined = elements.map { describeForComma($0, charset: config.charset) }
-              .joined(
-                separator: ","
-              )
-            let valueForJoin: Any
-            if config.skipNulls && joined.isEmpty {
-              valueForJoin = Undefined.instance
-            } else if joined.isEmpty {
-              valueForJoin = config.strictNullHandling ? NSNull() as Any : ""
-            } else {
-              valueForJoin = joined
-            }
-            nextKeyState = .single(["value": valueForJoin])
-          } else {
+          // Each element is encoded on its own and joined with a literal `,`, so a `,` inside
+          // an element is percent-encoded and the list round-trips (qs 6.17.2). The encoder
+          // sees the element itself, not its text; a nested list is joined like JS `join`.
+          if elements.isEmpty {
             nextKeyState = .single(["value": Undefined.instance])
+          } else if elements.count == 1, isNullish(elements[0]) {
+            nextKeyState = .single(["value": NSNull()])
+          } else {
+            let joined =
+              elements.map { element -> String in
+                // The usual elements need none of the casts below.
+                if Utils.isSwiftScalar(element) {
+                  if let enc = config.encoder { return enc(element, nil, nil) }
+                  return element as? String ?? JsNumber.describe(element)
+                }
+                if isNullish(element) { return "" }
+                let value = unwrapOptional(element) ?? element
+                if let enc = config.encoder { return enc(value, nil, nil) }
+                return CommaList.joined(value) { describeForComma($0, charset: config.charset) }
+              }
+              .joined(separator: ",")
+            nextKeyState = .single(["value": joined])
           }
         } else if let iterableFilter = config.filter as? IterableFilter {
+          // The filter names the keys, so they must be readable before any is looked up.
+          if seqList == nil, let value = obj, let ordered = Utils.otherOrderedDictionary(value) {
+            obj = ordered
+          }
           nextKeyState = keyState(from: filterIterableKeys(iterableFilter.iterable))
         } else {
+          if seqList == nil,
+            let od = obj as? OrderedDictionary<AnyHashable, Any>,
+            od.keys.contains(where: { $0 != $0 }),
+            let ordered = Utils.otherOrderedDictionary(od)
+          {
+            obj = ordered
+          }
           nextKeyState = objectKeyState(for: obj, seqList: seqList, config: config, depth: frame.depth)
+          // No keys: perhaps an `OrderedDictionary` with other key or value types. It is read
+          // through one form. Asking here costs non-empty plain dictionaries nothing.
+          if case .none = nextKeyState, seqList == nil, let value = obj,
+            let ordered = Utils.otherOrderedDictionary(value)
+          {
+            obj = ordered
+            nextKeyState = objectKeyState(for: obj, seqList: nil, config: config, depth: frame.depth)
+          }
         }
 
-        let pathForChildren = config.encodeDotInKeys ? frame.path.asDotEncoded() : frame.path
+        // Each key segment encodes its own literal dots (the top-level key in `Qs.encode`,
+        // nested keys below), so the structural `.` separators in the inherited path stay
+        // plain (qs 6.17.1).
+        let pathForChildren = frame.path
         let shouldAppendRoundTripMarker =
           config.isCommaListFormat
           && config.commaRoundTrip
@@ -316,7 +355,16 @@ internal enum Encoder {
         let adjustedPath = shouldAppendRoundTripMarker ? pathForChildren.append("[]") : pathForChildren
 
         if config.allowEmptyLists, let seqList, seqList.isEmpty {
-          finishFrame(adjustedPath.append("[]").materialize())
+          // The key is encoded and formatted like any other key; the `[]` marker is not
+          // (qs 6.17.1, #561).
+          let path = adjustedPath.materialize()
+          let keyPart: String
+          if let enc = config.encoder, !config.encodeValuesOnly {
+            keyPart = enc(path, nil, nil)
+          } else {
+            keyPart = path
+          }
+          finishFrame(config.formatter.apply(keyPart) + "[]")
           continue
         }
 
@@ -370,6 +418,11 @@ internal enum Encoder {
         } else if let number = JsNumber.string(for: key) {
           // Before the Int cast, which an integral floating-point NSNumber would also pass.
           rawKey = number
+        } else if type(of: key) == AnyHashable.self,
+          frame.object is OrderedDictionary<AnyHashable, Any>
+        {
+          // Before the Int cast, which would turn a `Bool` inside an `AnyHashable` into a number.
+          rawKey = JsNumber.describe(key)
         } else if let intKey = key as? Int {
           rawKey = String(intKey)
         } else {
@@ -377,7 +430,7 @@ internal enum Encoder {
         }
         let encodedKey: String = {
           if config.allowDots && config.encodeDotInKeys {
-            return rawKey.replacingOccurrences(of: ".", with: "%2E")
+            return rawKey.replacingLiteral(".", with: "%2E")
           }
           return rawKey
         }()
@@ -413,11 +466,12 @@ internal enum Encoder {
           childPath = adjustedPath.append(bracketSegment(for: encodedKey))
         }
 
-        let childEncoder: ValueEncoder?
-        if config.isCommaListFormat && config.encodeValuesOnly && frame.seqList != nil {
-          childEncoder = nil
-        } else {
-          childEncoder = config.encoder
+        // A joined comma value is already encoded: with `encodeValuesOnly` nothing is encoded
+        // again; otherwise only the key is, unless a filter replaces the value.
+        let joinedComma = isCommaSentinel && config.isCommaListFormat && frame.seqList != nil
+        var childConfig = config.withEncoder(joinedComma && config.encodeValuesOnly ? nil : config.encoder)
+        if joinedComma, config.encoder != nil, !config.encodeValuesOnly {
+          childConfig.commaEncodedValue = value as? String
         }
 
         frame.phase = .awaitChild
@@ -426,7 +480,7 @@ internal enum Encoder {
             object: value,
             undefined: valueUndefined,
             path: childPath,
-            config: config.withEncoder(childEncoder),
+            config: childConfig,
             depth: frame.depth + 1
           )
         )
@@ -631,7 +685,8 @@ extension QsSwift.Encoder {
       guard let idx = key as? Int, idx >= 0, idx < seqList.count else {
         return (nil, true)
       }
-      return (seqList[idx], false)
+      // An `[Any?]` cast to `[Any]` boxes `nil`; unbox it so it is null, not the text "nil".
+      return (unwrapOptional(seqList[idx]), false)
     }
 
     switch object {
@@ -642,7 +697,8 @@ extension QsSwift.Encoder {
       guard let raw = od[keyString] else {
         return (nil, true)
       }
-      return (unwrapOptional(raw) ?? raw, false)
+      // A `[String: Any?]` cast to `[String: Any]` boxes `nil`; unbox it to null.
+      return (unwrapOptional(raw), false)
 
     case let dict as [String: Any]:
       guard let keyString = key as? String else {
@@ -651,7 +707,13 @@ extension QsSwift.Encoder {
       guard let raw = dict[keyString] else {
         return (nil, true)
       }
-      return (unwrapOptional(raw) ?? raw, false)
+      return (unwrapOptional(raw), false)
+
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      guard let hashable = key as? AnyHashable, let raw = od[hashable] else {
+        return (nil, true)
+      }
+      return (unwrapOptional(raw), false)
 
     case let nd as NSDictionary:
       let value = nd[key]
@@ -675,6 +737,13 @@ extension QsSwift.Encoder {
       case 1:
         return .single(0)
       default:
+        if let sort = config.sort {
+          let sortedIndices = (0..<seqList.count)
+            .sorted { first, second in
+              sort(String(first), String(second)) < 0
+            }
+          return .many(sortedIndices)
+        }
         return .many(Array(0..<seqList.count))
       }
     }
@@ -728,6 +797,22 @@ extension QsSwift.Encoder {
 
         return .many(result.map { $0 })
       }
+
+    case let od as OrderedDictionary<AnyHashable, Any>:
+      var keys = Array(od.keys)
+      if config.sort == nil, depth > 0 {
+        keys = partitionPrimitiveKeysFirst(keys, sortGroups: config.encoder != nil) { key in
+          isContainer(od[key])
+        }
+      }
+
+      // Sorters see the key itself, as for a plain dictionary. The lookup needs the
+      // `AnyHashable`: an `Optional` key does not survive a trip through its `base`.
+      if let sort = config.sort {
+        keys.sort { first, second in sort(first.base, second.base) < 0 }
+      }
+
+      return keyState(from: keys)
 
     case let nd as NSDictionary:
       switch nd.count {
@@ -804,7 +889,7 @@ extension QsSwift.Encoder {
     if isOptional(any), unwrapOptional(any) == nil { return "" }
     let materialized = unwrapOptional(any) ?? any
     if let data = materialized as? Data {
-      return describeData(data, charset: charset)
+      return Utils.text(of: data, charset: charset)
     }
     return JsNumber.describe(materialized)
   }
@@ -818,6 +903,16 @@ extension QsSwift.Encoder {
   }
 
   /// Describes a value for comma-separated encoding, handling nil and optional values.
+  /// `nil`, a boxed `nil` or `NSNull`.
+  @inline(__always)
+  private static func isNullish(_ any: Any?) -> Bool {
+    guard let any else { return true }
+    if any is NSNull { return true }
+    guard isOptional(any) else { return false }
+    let unwrapped = unwrapOptional(any)
+    return unwrapped == nil || unwrapped is NSNull
+  }
+
   @inline(__always)
   private static func describeForComma(_ any: Any?, charset: String.Encoding) -> String {
     guard let any = any else { return "" }
@@ -826,22 +921,9 @@ extension QsSwift.Encoder {
     let materialized = unwrapOptional(any) ?? any
     if materialized is NSNull { return "" }
     if let data = materialized as? Data {
-      return describeData(data, charset: charset)
+      return Utils.text(of: data, charset: charset)
     }
     return JsNumber.describe(materialized)
-  }
-
-  @inline(__always)
-  private static func describeData(_ data: Data, charset: String.Encoding) -> String {
-    if let decoded = String(bytes: data, encoding: charset) {
-      return decoded
-    }
-    if charset == .utf8 {
-      // Preserve permissive UTF-8 fallback by replacing invalid byte sequences.
-      // swiftlint:disable:next optional_data_string_conversion
-      return String(decoding: data, as: UTF8.self)
-    }
-    return String(describing: data)
   }
 
   @inline(__always)
@@ -863,9 +945,10 @@ extension QsSwift.Encoder {
   /// Checks if the value is a container (array, dictionary, etc.).
   @inline(__always)
   private static func isContainer(_ value: Any?) -> Bool {
+    if let value, Utils.isPlainValue(value) { return false }
     if value is [Any] || value is NSArray { return true }
     if value is [String: Any] || value is NSDictionary { return true }
-    if value is OrderedDictionary<String, Any> { return true }
+    if let value, Utils.isOrderedDictionary(value) { return true }
     return false
   }
 

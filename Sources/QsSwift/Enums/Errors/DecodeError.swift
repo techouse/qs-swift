@@ -10,6 +10,11 @@ public enum DecodeError: Error, Equatable, CustomStringConvertible {
   case listLimitExceeded(limit: Int)
   /// A key’s nesting depth exceeded `depth` and `strictDepth` is `true`.
   case depthExceeded(maxDepth: Int)
+  /// `decodeDotInKeys` is `true` while `allowDots` is explicitly `false`. Node `qs` accepts this
+  /// combination; QsSwift rejects it because the two options contradict each other.
+  case decodeDotInKeysRequiresAllowDots
+  /// `charset` is neither `.utf8` nor `.isoLatin1`.
+  case unsupportedCharset
 
   /// Human-readable description useful in tests and logs.
   public var description: String {
@@ -26,6 +31,10 @@ public enum DecodeError: Error, Equatable, CustomStringConvertible {
         "List limit exceeded. Only \(limit) element\(limit == 1 ? "" : "s") allowed in a list."
     case .depthExceeded(let maxDepth):
       return "Input depth exceeded depth option of \(maxDepth) and strictDepth is true."
+    case .decodeDotInKeysRequiresAllowDots:
+      return "decodeDotInKeys requires allowDots to be true."
+    case .unsupportedCharset:
+      return "The charset option must be either .utf8 or .isoLatin1."
     }
   }
 }

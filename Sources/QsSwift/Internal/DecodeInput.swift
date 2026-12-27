@@ -1,0 +1,155 @@
+import Foundation
+
+/// Converts caller-supplied values (object input, custom decoder results) into the decoder's
+/// own containers before they are merged.
+///
+/// Every dictionary-like value (Swift, generic, or Foundation) becomes a `DecodeMap` and every
+/// array-like value a `DecodeList`, so merging never mutates or aliases the caller's data.
+/// Other values (strings, numbers, dates, sets, …) are scalars and are kept as they are.
+/// `nil` becomes `NSNull`, and `Undefined` stays `Undefined`.
+///
+/// A Foundation container that contains itself (directly or through descendants) is cut at the
+/// back-reference, which becomes `NSNull`, so the decoded result is always a finite tree.
+@usableFromInline
+internal enum DecodeInput {
+  static func value(from raw: Any?) -> Any {
+    var cutCycle = false
+    return value(from: raw, cutCycle: &cutCycle)
+  }
+
+  /// `value(from:)` for a decoder result whose numeric entities are interpreted next, in its text
+  /// (qs calls `String(value)`). A container becomes the text of the caller's own container, since
+  /// a `DecodeMap` or `DecodeList` would only give its type name. A list stays a list, and its
+  /// elements become text one by one, unless it is itself an element of a comma list.
+  static func textValue(from raw: Any?, isListElement: Bool) -> Any {
+    var cutCycle = false
+    let converted = value(from: raw, cutCycle: &cutCycle)
+
+    // The description of a container that contains itself never ends, so describe the cut copy.
+    func text(_ container: Any, original: Any?) -> String {
+      guard !cutCycle, let original else {
+        return String(describing: DecodeFinalizer.uncompacted(container))
+      }
+      return String(describing: original)
+    }
+
+    guard DecodeValue.isContainer(converted) else { return converted }
+    let original = Utils.eraseOptionalLike(raw)
+    guard !isListElement, let list = converted as? DecodeList, let original else {
+      return text(converted, original: original)
+    }
+    _ = Utils.withExactArrayElements(original) { _, visit in
+      visit { index, child in
+        guard let element = list[Int64(index)], DecodeValue.isContainer(element) else { return }
+        list.set(text(element, original: child), at: Int64(index))
+      }
+    }
+    return list
+  }
+
+  private static func value(from raw: Any?, cutCycle: inout Bool) -> Any {
+    guard let erased = Utils.eraseOptionalLike(raw) else { return NSNull() }
+    if erased is DecodeList || erased is DecodeMap { return erased }
+
+    var root: Any = erased
+    var pending: [Task] = []
+    var active: Set<ObjectIdentifier> = []
+
+    if let container = makeContainer(erased, active: active, pending: &pending, cutCycle: &cutCycle) {
+      root = container
+    }
+
+    while let task = pending.popLast() {
+      switch task {
+      case .exit(let id):
+        active.remove(id)
+      case .fillMap(let map, let entries, let id):
+        if let id {
+          active.insert(id)
+          pending.append(.exit(id))
+        }
+        for (key, child) in entries {
+          map.set(convert(child, active: active, pending: &pending, cutCycle: &cutCycle), for: key)
+        }
+      case .fillList(let list, let elements, let id):
+        if let id {
+          active.insert(id)
+          pending.append(.exit(id))
+        }
+        for child in elements {
+          list.append(convert(child, active: active, pending: &pending, cutCycle: &cutCycle))
+        }
+      }
+    }
+
+    return root
+  }
+
+  private enum Task {
+    case fillMap(DecodeMap, [(String, Any?)], ObjectIdentifier?)
+    case fillList(DecodeList, [Any?], ObjectIdentifier?)
+    case exit(ObjectIdentifier)
+  }
+
+  @inline(__always)
+  private static func convert(
+    _ raw: Any?,
+    active: Set<ObjectIdentifier>,
+    pending: inout [Task],
+    cutCycle: inout Bool
+  ) -> Any {
+    guard let value = Utils.eraseOptionalLike(raw) else { return NSNull() }
+    if value is DecodeList || value is DecodeMap { return value }
+    return makeContainer(value, active: active, pending: &pending, cutCycle: &cutCycle) ?? value
+  }
+
+  /// Creates an empty container for a dictionary- or array-like `value` and schedules it to be
+  /// filled; returns `nil` for scalars.
+  private static func makeContainer(
+    _ value: Any,
+    active: Set<ObjectIdentifier>,
+    pending: inout [Task],
+    cutCycle: inout Bool
+  ) -> Any? {
+    let id = foundationContainerID(value)
+    if let id, active.contains(id) {
+      cutCycle = true
+      return NSNull()
+    }
+
+    if let map = Utils.withExactStringifiedEntries(
+      value,
+      { entries -> DecodeMap in
+        let map = DecodeMap(minimumCapacity: entries.count)
+        pending.append(.fillMap(map, entries, id))
+        return map
+      }
+    ) {
+      return map
+    }
+
+    if let list = Utils.withExactArrayElements(
+      value,
+      { count, visit -> DecodeList in
+        var elements: [Any?] = []
+        elements.reserveCapacity(count)
+        visit { _, child in elements.append(child) }
+        let list = DecodeList()
+        pending.append(.fillList(list, elements, id))
+        return list
+      }
+    ) {
+      return list
+    }
+
+    return nil
+  }
+
+  @inline(__always)
+  private static func foundationContainerID(_ value: Any) -> ObjectIdentifier? {
+    guard Swift.type(of: value) is AnyClass else { return nil }
+    if let dict = value as? NSDictionary { return ObjectIdentifier(dict) }
+    if let array = value as? NSArray { return ObjectIdentifier(array) }
+    return nil
+  }
+}

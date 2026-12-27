@@ -57,7 +57,7 @@ extension QsSwift.Decoder {
       if splitAt == 0 {
         structuredRoots?.insert(leadingStructuredRoot(key, options: options))
       } else {
-        structuredRoots?.insert(String(key.prefix(splitAt)))
+        structuredRoots?.insert(String(key[..<key.utf8.index(key.startIndex, offsetBy: splitAt)]))
       }
     }
 
@@ -69,19 +69,20 @@ extension QsSwift.Decoder {
     )
   }
 
-  /// Returns the earliest index that indicates structured key syntax.
+  /// Returns the earliest UTF-8 offset that indicates structured key syntax, or `-1`.
   @usableFromInline
   internal static func firstStructuredSplitIndex(_ key: String, allowDots: Bool) -> Int {
     var splitAt = -1
 
-    if let bracket = key.firstIndex(of: "[") {
-      splitAt = key.distance(from: key.startIndex, to: bracket)
+    let bytes = key.utf8
+    if let bracket = bytes.firstIndex(of: UInt8(ascii: "[")) {
+      splitAt = bytes.distance(from: bytes.startIndex, to: bracket)
     }
 
     guard allowDots else { return splitAt }
 
-    if let dot = key.firstIndex(of: ".") {
-      let dotIdx = key.distance(from: key.startIndex, to: dot)
+    if let dot = bytes.firstIndex(of: UInt8(ascii: ".")) {
+      let dotIdx = bytes.distance(from: bytes.startIndex, to: dot)
       if splitAt < 0 || dotIdx < splitAt { splitAt = dotIdx }
     }
 
@@ -108,13 +109,13 @@ extension QsSwift.Decoder {
       )) ?? [key]
 
     guard let first = segments.first else { return key }
-    guard first.hasPrefix("[") else { return first }
+    let bytes = first.utf8
+    guard bytes.first == UInt8(ascii: "[") else { return first }
 
     let cleanRoot: String = {
-      if let last = first.lastIndex(of: "]"), last > first.startIndex {
-        return String(first[first.index(after: first.startIndex)..<last])
-      }
-      return String(first.dropFirst())
+      let start = bytes.index(after: bytes.startIndex)
+      let end = bytes.lastIndex(of: UInt8(ascii: "]")) ?? bytes.endIndex
+      return String(first[start..<end])
     }()
 
     return cleanRoot.isEmpty ? "0" : cleanRoot
@@ -122,16 +123,10 @@ extension QsSwift.Decoder {
 
   @inline(__always)
   private static func encodedDotSplitIndex(_ key: String) -> Int {
-    if !key.contains("%") { return -1 }
+    guard key.utf8.contains(0x25) else { return -1 }  // %
 
-    var encodedDotIdx = Int.max
-    if let upper = key.range(of: "%2E") {
-      encodedDotIdx = min(encodedDotIdx, key.distance(from: key.startIndex, to: upper.lowerBound))
-    }
-    if let lower = key.range(of: "%2e") {
-      encodedDotIdx = min(encodedDotIdx, key.distance(from: key.startIndex, to: lower.lowerBound))
-    }
-
-    return encodedDotIdx == Int.max ? -1 : encodedDotIdx
+    let matches = ["%2E", "%2e"].compactMap { key.literalRange(of: $0, from: key.startIndex)?.lowerBound }
+    guard let first = matches.min() else { return -1 }
+    return key.utf8.distance(from: key.startIndex, to: first)
   }
 }

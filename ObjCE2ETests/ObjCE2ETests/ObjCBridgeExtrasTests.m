@@ -7,6 +7,30 @@
 @interface ObjCBridgeExtrasTests : XCTestCase
 @end
 
+#pragma mark - Stage E COMMA memo fixture
+
+// A custom NSString whose -length appends a date to a 20-item sibling array once. A Swift
+// `is String` test on it reads -length, so the encoder must not reuse a memoised walk of the
+// sibling after this string has been classified.
+static NSMutableArray* QsStageETarget;
+static NSUInteger QsStageELengthCalls;
+
+@interface QsStageELengthHookString : NSString
+@end
+
+@implementation QsStageELengthHookString
+- (NSUInteger)length {
+  QsStageELengthCalls += 1;
+  if (QsStageETarget.count == 20) {
+    [QsStageETarget addObject:[NSDate dateWithTimeIntervalSince1970:0]];
+  }
+  return 1;
+}
+- (unichar)characterAtIndex:(NSUInteger)index {
+  return 'x';
+}
+@end
+
 @implementation ObjCBridgeExtrasTests
 
 #pragma mark - Helpers
@@ -77,6 +101,26 @@
 
   NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ @"b" ]) options:o];
   XCTAssertEqualObjects(got, @"a=VV");
+}
+
+- (void)test_valueEncoderBlock_receives_the_selected_format_code {
+  NSArray<NSNumber*>* formats = @[ @(QsFormatRfc3986), @(QsFormatRfc1738), @(QsFormatWhatwg) ];
+  for (NSNumber* format in formats) {
+    QsEncodeOptions* o = [[QsEncodeOptions alloc] init];
+    o.format = (QsFormat)format.integerValue;
+    NSMutableArray<NSNumber*>* seen = [NSMutableArray array];
+    o.valueEncoderBlock = ^NSString* _Nonnull(id value, NSNumber* charsetNum, NSNumber* formatNum) {
+      [seen addObject:formatNum ?: (NSNumber*)@(-1)];
+      return [NSString stringWithFormat:@"%@", value ?: @""];
+    };
+
+    NSString* got = [QsObjCTestHelpers encode:OD(@[ @"k" ], @[ @"v" ]) options:o];
+    XCTAssertEqualObjects(got, @"k=v");
+    XCTAssertEqual(seen.count, 2u); // the key, then the value
+    for (NSNumber* code in seen) {
+      XCTAssertEqualObjects(code, format, @"format %@", format);
+    }
+  }
 }
 
 #pragma mark - 3) Date serializer bridges through
@@ -177,6 +221,46 @@
   XCTAssertEqualObjects(m3[@"a"], @"2");
 }
 
+- (void)test_decode_dot_options_keep_the_bridge_contract {
+  // Unlike Swift's optional allowDots, this BOOL defaults to NO. Either flag enables dots.
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.allowDots = NO;
+  options.decodeDotInKeys = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a%252eb.c=x" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result, (@{ @"a.b" : @ { @"c" : @"x" } }));
+  XCTAssertEqual(QsDecodeErrorCodeDecodeDotInKeysRequiresAllowDots, 6);
+}
+
+- (void)test_decode_qs_6_17_entities_and_overflow {
+  QsDecodeOptions* options = [QsDecodeOptions new];
+  options.charset = NSISOLatin1StringEncoding;
+  options.comma = YES;
+  options.interpretNumericEntities = YES;
+  NSError* error = nil;
+  NSDictionary* result = [Qs decode:@"a[]=%26%2355357%3B%26%2356832%3B,%26%231114112%3B" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@[ @[ @"😀", @"�" ] ]));
+  options.listLimit = 2;
+  result = [Qs decode:@"a[1]=x&a[]=A&a[]=B&a[]=C" options:options error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(result[@"a"], (@{ @"0" : @"A", @"1" : @"x", @"2" : @"B", @"3" : @"C" }));
+}
+
+- (void)test_decode_root_bracket_numeric_key_collisions_match_node {
+  NSError* error = nil;
+  NSDictionary* merged = [Qs decode:@"[]=a&[]=b&1=c" options:nil error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(merged, (@{ @"0" : @"a", @"1" : @[ @"c", @"b" ] }));
+
+  QsDecodeOptions* legacy = [QsDecodeOptions new];
+  legacy.strictMerge = NO;
+  NSDictionary* structOrder = [Qs decode:@"[][x]=1&0=y" options:legacy error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects(structOrder, (@{ @"0" : @[ @"y", @ { @"x" : @"1" } ] }));
+}
+
 - (void)test_decode_qs_6_15_3_cumulative_list_limits {
   QsDecodeOptions* strict = [[QsDecodeOptions alloc] init];
   strict.comma = YES;
@@ -239,6 +323,14 @@
   XCTAssertEqualObjects(got, @"q=a+b");
 }
 
+- (void)test_encode_whatwg_format {
+  QsEncodeOptions* o = [self optsNoEncode];
+  o.encode = YES;
+  o.format = QsFormatWhatwg; // like URLSearchParams: space → "+", "*" kept, "~()" encoded
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ @"b c~*()" ]) options:o];
+  XCTAssertEqualObjects(got, @"a=b+c%7E*%28%29");
+}
+
 #pragma mark - 9) Comma list format round-trip flag
 
 - (void)test_encode_comma_list_roundtrip_flag {
@@ -267,6 +359,20 @@
   o.commaCompactNulls = YES;
   NSString* compact = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ payload ]) options:o];
   XCTAssertEqualObjects(compact, @"a=one,two");
+}
+
+- (void)test_encode_comma_list_encodes_each_element {
+  QsEncodeOptions* o = [QsEncodeOptions new];
+  o.listFormat = @(QsListFormatComma);
+
+  // Each element is encoded on its own and joined with a literal comma (qs 6.17.2).
+  NSArray* flat = @[ @"c,d", @"e f" ];
+  NSString* got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ flat ]) options:o];
+  XCTAssertEqualObjects(got, @"a=c%2Cd,e%20f");
+
+  NSArray* nested = @[ @[ @"x", @"y" ], @"z" ];
+  got = [QsObjCTestHelpers encode:OD(@[ @"a" ], @[ nested ]) options:o];
+  XCTAssertEqualObjects(got, @"a=x%2Cy,z");
 }
 
 #pragma mark - 10) allowDots vs encodeDotInKeys
@@ -606,6 +712,59 @@
   XCTAssertNotNil(encoded);
   XCTAssertTrue([encoded hasPrefix:@"root"]);
   XCTAssertTrue([encoded hasSuffix:@"=x"]);
+}
+
+#pragma mark - 23) Decode: plain and [] spellings keep arrival order (upstream 0ca5fa89, after 6.17.2)
+
+- (void)test_decode_plain_and_bracket_spellings_keep_arrival_order {
+  NSError* err = nil;
+  NSDictionary* m1 = [Qs decode:@"a=1&a[]=2&a=3" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m1[@"a"], (@[ @"1", @"2", @"3" ]));
+
+  NSDictionary* m2 = [Qs decode:@"5[]=x&b=1&5=y" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m2[@"5"], (@[ @"x", @"y" ]));
+  XCTAssertEqualObjects(m2[@"b"], @"1");
+
+  NSDictionary* m3 = [Qs decode:@"__proto__[]=x&__proto__=y&__proto__[]=z" options:nil error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqualObjects(m3[@"__proto__"], (@[ @"x", @"y", @"z" ]));
+}
+
+#pragma mark - 16) Stage E COMMA memo: a bridged scalar mutating a memoised sibling
+
+- (void)test_comma_memo_custom_string_bridge_mutating_sibling_is_observed {
+  NSMutableArray* sibling = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 20; i++)
+    [sibling addObject:@"x"];
+  NSMutableArray* other = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 20; i++)
+    [other addObject:@"x"];
+  QsStageETarget = sibling;
+  QsStageELengthCalls = 0;
+  [other addObject:[QsStageELengthHookString new]];
+
+  NSString* trace = [QsStageECommaProbe encodeTrace:@[ sibling, other, sibling, other ] sibling:sibling];
+  QsStageETarget = nil;
+
+  // Reference (476d2b8f) behaviour: the sibling is rebuilt after the string appended a date.
+  XCTAssertEqualObjects(trace, @"a=S,A,R,A | S,A,R,A | calls=1");
+  XCTAssertEqual(sibling.count, (NSUInteger)21);
+  XCTAssertTrue(QsStageELengthCalls > 0);
+}
+
+- (void)test_comma_memo_objc_string_literals_are_reused {
+  // Not an array literal: the compiler turns one that holds only constants into a constant array,
+  // which is walked each time.
+  id node = [NSArray arrayWithObjects:@"x", @"caf\u00e9", @YES, nil];
+  // Walked anew at each occurrence, this takes about 2^24 steps (far more than ten seconds).
+  for (NSUInteger i = 0; i < 24; i++)
+    node = @[ node, node ];
+  NSDate* start = [NSDate date];
+  NSString* trace = [QsStageECommaProbe encodeTrace:@[ node, node ] sibling:[NSMutableArray array]];
+  XCTAssertEqualObjects(trace, @"a=A,A | A,A | calls=0");
+  XCTAssertLessThan(-start.timeIntervalSinceNow, 5.0);
 }
 
 @end

@@ -98,6 +98,6 @@ internal final class KeyPathNode {
   }
 
   private static func replaceDots(in value: String) -> String {
-    value.contains(".") ? value.replacingOccurrences(of: ".", with: "%2E") : value
+    value.replacingLiteral(".", with: "%2E")
   }
 }
