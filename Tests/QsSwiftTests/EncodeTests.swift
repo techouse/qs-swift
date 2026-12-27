@@ -5197,6 +5197,65 @@ struct EncodeTests {
       }
     }
   #endif
+
+  @Test("encode - COMMA filter replacement differing only in Unicode normalization is re-encoded")
+  func commaEncodedValue_comparesUtf8BytesBeforeReusing() throws {
+    final class LogBox: @unchecked Sendable {
+      var values: [String] = []
+    }
+
+    let decomposed = "e\u{0301}"
+    let composed = "\u{00E9}"
+    let encodedLog = LogBox()
+    let options = EncodeOptions(
+      encoder: { value, _, _ in
+        let text = value.map { String(describing: $0) } ?? ""
+        encodedLog.values.append(text)
+        return text
+      },
+      listFormat: .comma,
+      filter: FunctionFilter { _, value in
+        if value is String { return composed }
+        return value
+      }
+    )
+
+    let out = try Qs.encode(["a": [decomposed]], options: options)
+    #expect(Array(out.utf8) == Array("a=\(composed)".utf8))
+    #expect(encodedLog.values.count == 3)
+    #expect(Array(encodedLog.values[0].utf8) == Array(decomposed.utf8))
+    #expect(encodedLog.values[1] == "a")
+    #expect(Array(encodedLog.values[2].utf8) == Array(composed.utf8))
+
+    // Unchanged bytes still bypass duplicate encoding.
+    let unchangedLog = LogBox()
+    let passthrough = EncodeOptions(
+      encoder: { value, _, _ in
+        let text = value.map { String(describing: $0) } ?? ""
+        unchangedLog.values.append(text)
+        return text
+      },
+      listFormat: .comma,
+      filter: FunctionFilter { _, value in value }
+    )
+    let outUnchanged = try Qs.encode(["a": [decomposed]], options: passthrough)
+    #expect(Array(outUnchanged.utf8) == Array("a=\(decomposed)".utf8))
+    #expect(unchangedLog.values.count == 2)
+  }
+
+  @Test("encode - nested OrderedDictionary<AnyHashable, Any> preserves Double.nan keys")
+  func nestedOrderedDictionaryAnyHashable_preservesNaNKey() throws {
+    var nestedAnyHashable = OrderedDictionary<AnyHashable, Any>()
+    nestedAnyHashable[Double.nan] = "1"
+    nestedAnyHashable["k"] = "2"
+
+    var nestedTyped = OrderedDictionary<Double, String>()
+    nestedTyped[Double.nan] = "1"
+
+    let raw = EncodeOptions(encode: false)
+    #expect(try Qs.encode(["p": nestedAnyHashable], options: raw) == "p[NaN]=1&p[k]=2")
+    #expect(try Qs.encode(["p": nestedTyped], options: raw) == "p[NaN]=1")
+  }
 }
 
 // Linux-only: Validate NSMapTable facade basic behavior for weakToWeakObjects

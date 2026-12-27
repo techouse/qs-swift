@@ -10,6 +10,7 @@ import Foundation
 
 /// Compares the COMMA date pass with the walk it replaced: same result, same error, and the same
 /// calls into user code in the same order.
+@Suite(.serialized)
 struct StageECommaReferenceTests {
   // MARK: - The reference
 

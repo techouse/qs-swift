@@ -246,7 +246,10 @@ internal enum Encoder {
           if let enc = config.encoder {
             let keyPart = config.encodeValuesOnly ? materializedPath() : enc(materializedPath(), nil, nil)
             let valPart: String
-            if let encoded = config.commaEncodedValue, normalizedScalar as? String == encoded {
+            if let encoded = config.commaEncodedValue,
+              let stringValue = normalizedScalar as? String,
+              stringValue.utf8.elementsEqual(encoded.utf8)
+            {
               valPart = encoded
             } else {
               valPart = enc(normalizedScalar, nil, nil)
@@ -322,6 +325,13 @@ internal enum Encoder {
           }
           nextKeyState = keyState(from: filterIterableKeys(iterableFilter.iterable))
         } else {
+          if seqList == nil,
+            let od = obj as? OrderedDictionary<AnyHashable, Any>,
+            od.keys.contains(where: { $0 != $0 }),
+            let ordered = Utils.otherOrderedDictionary(od)
+          {
+            obj = ordered
+          }
           nextKeyState = objectKeyState(for: obj, seqList: seqList, config: config, depth: frame.depth)
           // No keys: perhaps an `OrderedDictionary` with other key or value types. It is read
           // through one form. Asking here costs non-empty plain dictionaries nothing.
