@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 extension Utils {
@@ -306,5 +307,142 @@ extension Utils {
     }
 
     return result as? [String: Any] ?? [:]
+  }
+
+  // --- Compact only when necessary (avoid deep recursion if no Undefined) ---
+  #if QSBENCH_INLINE
+    @inline(__always)
+  #endif
+  internal static func containsUndefined(_ root: Any?) -> Bool {
+    var stack: [Any?] = [eraseOptionalLike(root)]
+    var visitedFoundationContainers: Set<ObjectIdentifier> = []
+
+    @inline(__always)
+    func push(_ child: Any?) {
+      stack.append(eraseOptionalLike(child))
+    }
+
+    while let node = stack.popLast() {
+      let node = eraseOptionalLike(node)
+      if node is Undefined { return true }
+      guard let node else { continue }
+
+      // Swift value containers cannot form true retain cycles on their own, but Foundation
+      // collections can, so only the Foundation branches need identity-based cycle guards.
+      switch exactContainer(node) {
+      case .stringOptional(let dict):
+        stack.reserveCapacity(stack.count + dict.count)
+        for child in dict.values { push(child) }
+      case .stringAny(let dict):
+        stack.reserveCapacity(stack.count + dict.count)
+        for child in dict.values { push(child) }
+      case .anyHashableOptional(let dict):
+        stack.reserveCapacity(stack.count + dict.count)
+        for child in dict.values { push(child) }
+      case .anyHashableAny(let dict):
+        stack.reserveCapacity(stack.count + dict.count)
+        for child in dict.values { push(child) }
+      case .arrayOptional(let array):
+        stack.reserveCapacity(stack.count + array.count)
+        for child in array { push(child) }
+      case .arrayAny(let array):
+        stack.reserveCapacity(stack.count + array.count)
+        for child in array { push(child) }
+      case .foundationDictionary(let dict):
+        guard visitedFoundationContainers.insert(ObjectIdentifier(dict)).inserted else { continue }
+        stack.reserveCapacity(stack.count + dict.count)
+        for (_, child) in dict { push(child) }
+      case .foundationArray(let array):
+        guard visitedFoundationContainers.insert(ObjectIdentifier(array)).inserted else { continue }
+        stack.reserveCapacity(stack.count + array.count)
+        for child in array { push(child) }
+      case .genericDictionary(let dict):
+        stack.reserveCapacity(stack.count + dict._qsCount)
+        dict._qsForEachEntry { _, child in push(child) }
+      case .genericArray(let array):
+        stack.reserveCapacity(stack.count + array._qsCount)
+        array._qsForEachElement { _, child in push(child) }
+      case nil:
+        break
+      }
+    }
+    return false
+  }
+
+  @inline(__always)
+  internal static func withExactStringifiedEntries<R>(
+    _ value: Any,
+    _ body: ([(String, Any?)]) -> R
+  ) -> R? {
+    // Normalize every dictionary-like input into a single `[(String, Any?)]` view so the
+    // traversal/compaction code can apply one collision policy for Swift, generic, and
+    // Foundation-backed maps.
+    switch exactContainer(value) {
+    case .stringOptional(let dict):
+      var entries: [(String, Any?)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict {
+        entries.append((key, eraseOptionalLike(child)))
+      }
+      return body(entries)
+    case .stringAny(let dict):
+      var entries: [(String, Any?)] = []
+      entries.reserveCapacity(dict.count)
+      for (key, child) in dict {
+        entries.append((key, eraseOptionalLike(child)))
+      }
+      return body(entries)
+    case .anyHashableOptional(let dict):
+      return body(stringifiedEntriesPreservingStringKeyPrecedence(dict))
+    case .anyHashableAny(let dict):
+      return body(stringifiedEntriesPreservingStringKeyPrecedence(dict))
+    case .foundationDictionary(let dict):
+      return body(stringifiedEntriesPreservingStringKeyPrecedence(dict))
+    case .genericDictionary(let dict):
+      var rawEntries: [(AnyHashable, Any?)] = []
+      rawEntries.reserveCapacity(dict._qsCount)
+      dict._qsForEachEntry { keyHash, child in
+        rawEntries.append((keyHash, child))
+      }
+      return body(stringifiedEntriesPreservingStringKeyPrecedence(rawEntries))
+    case .arrayAny, .arrayOptional, .foundationArray, .genericArray, nil:
+      return nil
+    }
+  }
+
+  @inline(__always)
+  internal static func withExactArrayElements<R>(
+    _ value: Any,
+    _ body: (_ count: Int, _ visit: (@escaping (_ index: Int, _ child: Any?) -> Void) -> Void) -> R
+  ) -> R? {
+    switch exactContainer(value) {
+    case .arrayAny(let array):
+      return body(array.count) { visit in
+        for (index, element) in array.enumerated() {
+          visit(index, eraseOptionalLike(element))
+        }
+      }
+    case .arrayOptional(let array):
+      return body(array.count) { visit in
+        for (index, element) in array.enumerated() {
+          visit(index, eraseOptionalLike(element))
+        }
+      }
+    case .foundationArray(let array):
+      return body(array.count) { visit in
+        for (index, element) in array.enumerated() {
+          visit(index, eraseOptionalLike(element))
+        }
+      }
+    case .genericArray(let array):
+      return body(array._qsCount) { visit in
+        array._qsForEachElement { index, child in
+          visit(index, child)
+        }
+      }
+    case .stringAny, .stringOptional, .anyHashableAny, .anyHashableOptional,
+      .foundationDictionary, .genericDictionary, nil:
+      return nil
+    }
   }
 }
