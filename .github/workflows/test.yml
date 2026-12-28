@@ -17,13 +17,14 @@ concurrency:
 env:
   XCODE_VERSION: '27.0'
   SWIFT_VERSION: '6.4'
+  SWIFTLINT_VERSION: '0.65.1'
 
 jobs:
   swift-lint:
     permissions:
       contents: read
     name: SwiftLint
-    runs-on: xcode-27
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -31,21 +32,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Select Xcode ${{ env.XCODE_VERSION }}
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-
-      - name: Show Xcode & Swift versions
-        run: |
-          xcodebuild -version
-          swift --version
-
       - name: Install SwiftLint
         run: |
           set -euo pipefail
-          brew update
-          brew install swiftlint
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl --retry 3 -fsSL \
+            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" \
+            -o "$tmp/swiftlint.zip"
+          unzip -q "$tmp/swiftlint.zip" swiftlint-static -d "$tmp"
+          sudo install -m 0755 "$tmp/swiftlint-static" /usr/local/bin/swiftlint
           swiftlint version
 
       - name: Run SwiftLint
@@ -411,8 +407,8 @@ jobs:
 
   ensure-compatibility:
     name: Ensure compatibility with qs.js
-    needs: [ swift-lint, clang-format, macos-tests ]
-    runs-on: xcode-27
+    needs: [ swift-lint, clang-format ]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -420,15 +416,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Select Xcode ${{ env.XCODE_VERSION }}
-        uses: maxim-lobanov/setup-xcode@v1
+      - name: Setup Swift ${{ env.SWIFT_VERSION }}
+        uses: techouse/setup-swift@6a9b89d944675da1cc0f84b8b5c9a371b8af2d26 # chore/updates
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          swift-version: ${{ env.SWIFT_VERSION }}
 
-      - name: Show Xcode & Swift versions
+      - name: Show Swift & OS versions
         run: |
-          xcodebuild -version
           swift --version
+          uname -a
 
       - name: Cache SwiftPM artifacts
         uses: actions/cache@v6
@@ -436,11 +432,11 @@ jobs:
           path: |
             ~/.swiftpm
             .build
-            ~/Library/Caches/org.swift.swiftpm
+            ~/.cache/org.swift.swiftpm
             Tools/QsSwiftComparison/.build
-          key: spm-${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('Package.swift') }}
+          key: spm-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-${{ hashFiles('Package.swift') }}
           restore-keys: |
-            spm-${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-
+            spm-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-
 
       - name: Install Node.js (with npm cache)
         uses: actions/setup-node@v7
