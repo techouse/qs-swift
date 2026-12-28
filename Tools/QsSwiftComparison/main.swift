@@ -19,14 +19,18 @@ let jsonCandidates = [
   cwd.appendingPathComponent("js/test_cases.json"),
 ]
 
+func writeStderr(_ message: String) {
+  FileHandle.standardError.write(Data(message.utf8))
+}
+
 guard let jsonURL = jsonCandidates.first(where: { fm.fileExists(atPath: $0.path) }) else {
-  fputs("Missing test_cases.json (tried: \(jsonCandidates.map(\.path).joined(separator: ", ")))\n", stderr)
+  writeStderr("Missing test_cases.json (tried: \(jsonCandidates.map(\.path).joined(separator: ", ")))\n")
   exit(1)
 }
 
 let data = try Data(contentsOf: jsonURL)
 guard let raw = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-  fputs("Could not parse test_cases.json as array of objects.\n", stderr)
+  writeStderr("Could not parse test_cases.json as array of objects.\n")
   exit(1)
 }
 
@@ -36,7 +40,7 @@ func isBoolNSNumber(_ n: NSNumber) -> Bool {
   #if canImport(Darwin)
     return CFGetTypeID(n) == CFBooleanGetTypeID()
   #else
-    return type(of: n) == type(of: NSNumber(value: true))
+    return String(cString: n.objCType) == String(cString: NSNumber(value: true).objCType)
   #endif
 }
 
