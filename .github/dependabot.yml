@@ -20,3 +20,13 @@ updates:
     open-pull-requests-limit: 10
     labels: ["dependencies", "ci"]
     assignees: ["techouse"]
+  - package-ecosystem: "npm"
+    directory: "/Tools/QsSwiftComparison/js"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "05:00"
+      timezone: "Europe/London"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "ci"]
+    assignees: ["techouse"]
